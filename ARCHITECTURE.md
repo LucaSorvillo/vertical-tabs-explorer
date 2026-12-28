@@ -27,8 +27,9 @@ taskbar and the desktop, so the module has extra safety measures.
 | File | Role |
 | --- | --- |
 | `main.cpp` | Tray icon and menu, settings, "start with Windows", command line (`--restore-now`, `--reopen-tab`, `--exit`, `--exit --keep-mods`, `--inject-pid <pid>`). |
-| `Worker.cpp` | The real work, on its own thread, because calls into File Explorer are cross-process and can be slow. Tracks live windows and saves the session on every change. Restores the session when File Explorer is reopened. Keeps the stack of closed tabs and windows. Moves folders opened by other apps into a tab. |
+| `Worker.cpp` | The real work, on its own thread, because calls into File Explorer are cross-process and can be slow. Tracks live windows and saves the session on every change. Restores the session when File Explorer is reopened. If other windows are already open when the app starts, the saved session isn't overwritten: it comes back into the open window when it is older than the running `explorer.exe` (a restart), and goes to the stack of closed windows otherwise. Keeps the stack of closed tabs and windows. Moves folders opened by other apps into a tab. |
 | `Explorer.cpp` | Shell COM wrapper: `IShellWindows` / `IWebBrowser2` to read windows and tabs, open a tab (the window's "new tab" command, then `Navigate2`), activate and place windows. |
+| `ControlPanel.cpp` | Tells Control Panel windows apart. They have the same class as File Explorer's (`CabinetWClass`) and an entry in `IShellWindows`, but no tab bar, and Windows hosts them all in a separate `explorer.exe` started with `/factory,{5BD95610-9434-43C2-886C-57852CC8A120}` (`CLSID_ControlPanelProcessExplorerHost` in the registry). The check reads that command line, so it works from the moment a window is created. Every other file asks `IsFileExplorerWindow` instead of checking the class. |
 | `Session.cpp` | `session.txt` and `closed.txt`: versioned text formats, written atomically. A closed tab keeps the position it had (`window tabs at N`). |
 | `Veil.cpp` | Makes a window invisible without removing it from the taskbar (`WS_EX_LAYERED`, opacity 0) while it is rebuilt. A WinEvent hook on File Explorer's process catches new windows before they are seen. |
 | `BackToTop.cpp` | The back-to-top button: a small layered window that never takes the focus. It reacts to `EVENT_OBJECT_CONTENTSCROLLED` from the file view and reads the position with the UI Automation `ScrollPattern`. |
@@ -179,5 +180,6 @@ All in `%LOCALAPPDATA%\VTabsExplorer`: `settings.ini`, `session.txt`, `closed.tx
 - `tools\test` contains the end-to-end tests:
   - `Run-Tests.ps1`: session, restore, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>, back to top;
   - `Test-OpenInTabs.ps1`: folders opened by other apps;
+  - `Test-ControlPanel.ps1`: Control Panel windows, and windows already open when the app starts;
   - `vertical-tabs\*.ps1`: the module, in a separate `explorer.exe`, with the user's windows isolated.
 - `tools\stackdump`: prints live thread stacks of a process with symbols, for hangs.

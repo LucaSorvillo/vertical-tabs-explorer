@@ -105,6 +105,10 @@ When you open File Explorer again, the windows come back:
   reopen where they were.
 - If an app opens a specific folder ("Show in folder"), that folder stays the active tab and the session's
   tabs are added next to it.
+- If you open File Explorer right after a restart, before the app has started, the tabs come back as soon as it
+  starts.
+
+Control Panel isn't part of the session: opening or closing it never changes your tabs.
 
 Each window **appears complete**: it stays invisible while its tabs are built, then shows up all at once
 (about 0.3 s more for each extra tab). Folders that no longer exist are skipped. **Reopen the last session

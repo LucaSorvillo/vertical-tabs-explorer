@@ -36,8 +36,12 @@ più avanti.
   schede si costruiscono la finestra resta invisibile (velata) e compare tutta insieme, con le schede
   nell'ordine giusto, la scheda attiva e la sua posizione. Esplora file impiega circa 0,3 s per ogni
   scheda in più: una finestra con 4-5 schede compare circa 1-1,5 s dopo il solito.
-- Cartelle che non esistono più vengono saltate; le cartelle virtuali (Questo PC, Home, Raccolte,
-  Pannello di controllo...) tornano come le altre.
+- Cartelle che non esistono più vengono saltate; le cartelle virtuali (Questo PC, Home, Raccolte...) tornano
+  come le altre. Il **Pannello di controllo** no: per la tray non è Esplora file (dalla 1.6.1, vedi "Come
+  funziona"), e aprirlo o chiuderlo non cambia la sessione.
+- **Esplora file aperto prima che la tray sia partita** (dopo un riavvio del PC parte qualche decina di secondi dopo
+  l'accesso): le schede salvate tornano in quella finestra appena la tray parte (dalla 1.6.1; prima la finestra
+  aperta prendeva il posto della sessione).
 - Con le finestre già aperte, aprirne un'altra non riapre nulla.
 - **Nessuna scheda persa**: se Esplora file è troppo occupato (per esempio appena riavviato) e una
   scheda non compare, la tray la chiede di nuovo; se non arriva nemmeno così, la scheda (o la finestra)
@@ -241,6 +245,42 @@ log compaiono solo i conteggi (finestre, schede), mai i percorsi delle cartelle 
   (visibile per qualche millisecondo). A ripristino finito (anche se qualcosa va storto) il velo si
   toglie a tutte le finestre insieme; in ogni caso dopo 10 s, all'uscita della tray e in caso di errore
   fatale. Se non scatta nessun ripristino la finestra torna visibile subito.
+- **Pannello di controllo** (`ControlPanel.cpp`, dalla 1.6.1). Le sue finestre hanno la stessa classe di quelle di Esplora
+  file (`CabinetWClass`), una `ShellTabWindowClass` e una voce in `IShellWindows` con la cartella leggibile
+  (`::{26EE0668-A00A-44D7-9371-BEB064C98683}`, o `::{21EC2020-...}` per certe voci), quindi la tray le contava come
+  finestre di Esplora file. Non hanno però la barra delle schede: `WorkerW` con la vecchia intestazione invece delle
+  isole XAML, e il comando "nuova scheda" non fa niente.
+  - **Il danno.** Segnalato dall'utente il 2026-12-28: dopo un riavvio, aperto il Pannello prima di Esplora file, le
+    schede salvate erano perse. Dal registro di quel giorno: sessione di 16 schede; riavvio; la tray parte con una
+    finestra già aperta in un `explorer.exe` a parte e la prende per la sessione (`SwitchMode`), sovrascrivendola. Più
+    tardi il Pannello, chiuso per ultimo, resta l'unica finestra ricordata. Poi, riaprendo Esplora file, la prima scheda
+    viene mandata sul Pannello: Esplora file chiude quella finestra e apre il Pannello, che fa scattare un secondo
+    ripristino e resta velato 10 s, mentre la tray chiede schede che non possono comparire.
+  - **Come si riconosce.** Windows apre tutto il Pannello in un processo dedicato, `explorer.exe
+    /factory,{5BD95610-9434-43C2-886C-57852CC8A120} -Embedding`; in `HKCR\CLSID` quel CLSID si chiama
+    `CLSID_ControlPanelProcessExplorerHost`. Verificato con `control`, `appwiz.cpl`, `ncpa.cpl`, `shell:::{26EE0668-...}` e
+    arrivandoci da una scheda. La riga di comando si legge con `NtQueryInformationProcess`
+    (`ProcessCommandLineInformation`, basta `PROCESS_QUERY_LIMITED_INFORMATION`), una volta per processo. Vale dalla
+    nascita della finestra, prima che la cartella si possa leggere: serve al velo, che decide in quel momento.
+  - **Segni scartati.** L'AppUserModelID della finestra (`Microsoft.Windows.ControlPanel`): per `ncpa.cpl` alla comparsa è
+    ancora vuoto, e segue la cartella mostrata, non il tipo di finestra. La sola cartella: dal Pannello a una cartella
+    normale resta la stessa finestra (con la vecchia barra multifunzione), sempre senza schede.
+  - **Da una scheda al Pannello** Esplora file chiude la scheda (la finestra, se è l'unica) e apre il Pannello a parte. Se
+    in quel momento la scheda si legge già sul Pannello, `Snapshot` tiene la sua ultima cartella: nella sessione e nella
+    pila di Ctrl+Maiusc+T resta quella.
+  - **Cosa cambia.** `IsFileExplorerWindow` sostituisce ovunque il controllo sulla sola classe: sessione, velo, cartelle in
+    una scheda (il Pannello non ci va, non conta come finestra aperta, e una cartella aperta da lì è "di un altro
+    programma"), "Torna su", Ctrl+Maiusc+T, `--reopen-tab`, iniezione della mod. `DropControlPanel` toglie il
+    Pannello da `session.txt` e `closed.txt` scritti dalle versioni precedenti.
+- **Finestre già aperte all'avvio della tray** (`Worker::KeepSavedSession`, dalla 1.6.1). Di norma sono quelle della
+  sessione (tray riavviata). Una finestra salvata manca all'appello se meno di metà delle sue cartelle è in una scheda
+  aperta (la cartella iniziale non conta: ce l'ha ogni finestra appena aperta); il confronto è sul contenuto, quindi
+  riavviando la tray non nascono doppioni. Se manca qualcosa:
+  - il file della sessione è più vecchio del processo della barra delle applicazioni, cioè di prima del riavvio: la
+    sessione torna nella finestra aperta (`RestoreInto`). Se intanto l'utente è passato a un altro programma, il primo
+    piano resta a quello;
+  - altrimenti (tray chiusa a mano mentre si lavorava), o con il ripristino spento, le finestre salvate vanno nella pila di
+    Ctrl+Maiusc+T.
 - **Pulsante "Torna su"** (`BackToTop.cpp`): Esplora file non si tocca, il pulsante è una nostra piccola
   finestra layered con trasparenza per pixel (disegnata con GDI+: cerchio, bordo e glifo di Segoe Fluent
   Icons con l'antialiasing), sempre sopra, `WS_EX_NOACTIVATE` (il clic non toglie il focus) e fuori da
@@ -835,6 +875,17 @@ riavviato) tenga attiva la sessione anche ridotta a icona. Alla fine chiude le f
 (l'ultima con la posizione di una finestra dell'utente: Esplora file apre le finestre nuove come
 l'ultima chiusa), toglie la modalità prova e rimette le impostazioni. Con le schede verticali attive la
 suite gira con il pannello su tutte le finestre di prova (lo stesso codice di tutti i giorni).
+
+`tools\test\Test-ControlPanel.ps1` apre e chiude finestre vere del Pannello di controllo (`-Only 1,9`: solo alcune
+sezioni). In modalità prova la tray ignorerebbe comunque una finestra fuori dalla cartella della prova: con
+`dev-controlpanel.txt` il Pannello conta invece come finestra di prova, così se smettesse di essere riconosciuto entrerebbe
+nella sessione e la prova fallirebbe. Con `XPX_TEST_EXE` le prove usano un'altra build della tray:
+con il comportamento della 1.6.0 6 controlli superati e 23 falliti, con la 1.6.1 **29 su 29** (2026-12-28; suite
+principale 67 su 67, `Test-OpenInTabs.ps1` 19 su 19).
+Controlla la sessione con il Pannello aperto prima della tray, da solo, insieme a Esplora file e chiuso per ultimo; che sia
+visibile subito; le cartelle in una scheda; una scheda mandata sul Pannello; la mod che non entra nel suo processo; i file
+delle versioni precedenti; e le finestre già aperte all'avvio della tray, con la sessione di prima e di dopo il riavvio
+(data del file cambiata dalla prova: il PC non si riavvia).
 
 `tools\test\Test-OpenInTabs.ps1` prova le cartelle aperte da altri programmi, in modalità prova e con
 `dev-merge.txt` nella cartella dei dati: senza, in modalità prova la funzione è spenta (le altre prove aprono

@@ -1,8 +1,7 @@
 #include "Hotkey.h"
 
 #include "Common.h"
-
-#include <string>
+#include "ControlPanel.h"
 
 namespace xpx
 {
@@ -12,16 +11,8 @@ namespace xpx
         constexpr UINT kWatchMs = 1000;            // controllo di sicurezza del primo piano (vedi Hotkey.h)
         constexpr ULONGLONG kRestoreWatchMs = 3000; // quanto resta acceso dopo un ripristino da icona
         constexpr UINT WM_APP_UPDATE = WM_APP + 1;
-        constexpr wchar_t kFrameClass[] = L"CabinetWClass";
 
         Hotkey* g_instance = nullptr; // il gancio non ha un parametro di contesto
-
-        std::wstring ClassOf(HWND hwnd)
-        {
-            wchar_t name[64]{};
-            GetClassNameW(hwnd, name, ARRAYSIZE(name));
-            return name;
-        }
     }
 
     Hotkey::~Hotkey()
@@ -132,7 +123,7 @@ namespace xpx
         case EVENT_SYSTEM_MINIMIZEEND:
             // Ripristinando una finestra, Windows può darle il primo piano senza segnalarlo (vedi
             // BackToTop.h): per qualche istante si ricontrolla con il timer.
-            if (ClassOf(hwnd) == kFrameClass)
+            if (IsFileExplorerWindow(hwnd))
             {
                 self->m_watchUntil = GetTickCount64() + kRestoreWatchMs;
             }
@@ -154,7 +145,7 @@ namespace xpx
     {
         // Una finestra ridotta a icona può restare "in primo piano" per Windows (vedi BackToTop.h): lì
         // non si sta lavorando, quindi la combinazione torna agli altri programmi.
-        m_frameForeground = foreground && IsWindow(foreground) && !IsIconic(foreground) && ClassOf(foreground) == kFrameClass;
+        m_frameForeground = foreground && IsWindow(foreground) && !IsIconic(foreground) && IsFileExplorerWindow(foreground);
         const bool wanted = m_enabled && m_frameForeground && (!m_accepts || m_accepts(foreground));
         if (!wanted)
         {

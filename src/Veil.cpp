@@ -1,6 +1,7 @@
 #include "Veil.h"
 
 #include "Common.h"
+#include "ControlPanel.h"
 
 namespace xpx
 {
@@ -30,12 +31,11 @@ namespace xpx
             return process;
         }
 
-        // Finestra principale di Esplora file (top-level, classe CabinetWClass).
+        // Finestra principale di Esplora file (top-level; quelle del Pannello di controllo no, vedi ControlPanel.h: mai velate,
+        // mai in una scheda, e una cartella aperta da lì conta come aperta da un altro programma).
         bool IsExplorerFrame(HWND hwnd)
         {
-            wchar_t name[32]{};
-            return GetAncestor(hwnd, GA_PARENT) == GetDesktopWindow() && GetClassNameW(hwnd, name, ARRAYSIZE(name)) &&
-                   wcscmp(name, kCabinetClass) == 0;
+            return GetAncestor(hwnd, GA_PARENT) == GetDesktopWindow() && IsFileExplorerWindow(hwnd);
         }
 
         // Finestra principale (proprietaria) di una finestra: per un menu o una finestra di dialogo, quella che li ha aperti.
@@ -419,7 +419,7 @@ namespace xpx
     {
         for (HWND other = FindWindowExW(nullptr, nullptr, kCabinetClass, nullptr); other; other = FindWindowExW(nullptr, other, kCabinetClass, nullptr))
         {
-            if (other != window && IsWindowVisible(other))
+            if (other != window && IsWindowVisible(other) && !IsControlPanelWindow(other))
             {
                 return true;
             }

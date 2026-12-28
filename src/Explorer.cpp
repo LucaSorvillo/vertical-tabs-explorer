@@ -1,6 +1,7 @@
 #include "Explorer.h"
 
 #include "Common.h"
+#include "ControlPanel.h"
 
 #include <shellapi.h>
 #include <shlguid.h>
@@ -18,7 +19,6 @@ namespace xpx
 {
     namespace
     {
-        constexpr wchar_t kCabinetClass[] = L"CabinetWClass";
         constexpr wchar_t kTabClass[] = L"ShellTabWindowClass";
         constexpr wchar_t kIslandClass[] = L"Microsoft.UI.Content.DesktopChildSiteBridge";
         constexpr wchar_t kViewClass[] = L"SHELLDLL_DefView";
@@ -80,13 +80,13 @@ namespace xpx
             return text;
         }
 
-        // Finestre di Esplora file visibili, dalla più in alto nell'ordine Z.
+        // Finestre di Esplora file visibili, dalla più in alto nell'ordine Z (senza quelle del Pannello di controllo).
         std::vector<HWND> CabinetWindows()
         {
             std::vector<HWND> result;
             EnumWindows(
                 [](HWND hwnd, LPARAM param) -> BOOL {
-                    if (IsWindowVisible(hwnd) && ClassOf(hwnd) == kCabinetClass)
+                    if (IsWindowVisible(hwnd) && IsFileExplorerWindow(hwnd))
                     {
                         reinterpret_cast<std::vector<HWND>*>(param)->push_back(hwnd);
                     }
@@ -421,7 +421,8 @@ namespace xpx
                 continue;
             }
             live.top = reinterpret_cast<HWND>(top);
-            if (only && live.top != only)
+            // (La shell elenca anche le finestre del Pannello di controllo: non sono di Esplora file, e non le si interroga.)
+            if ((only && live.top != only) || IsControlPanelWindow(live.top))
             {
                 continue;
             }
@@ -702,9 +703,10 @@ namespace xpx
                 {
                     seenTabs.insert(tab.tabWindow);
                 }
-                if (tab.path.empty())
+                if (tab.path.empty() || IsControlPanelPath(tab.path))
                 {
-                    // Vista non pronta (la scheda sta caricando una cartella): vale l'ultima cartella nota.
+                    // Vista non pronta (la scheda sta caricando una cartella): vale l'ultima cartella nota. Anche per una scheda
+                    // che va sul Pannello di controllo: Esplora file la chiude e apre il Pannello in una finestra sua.
                     const auto known = tab.tabWindow ? m_lastKnown.find(tab.tabWindow) : m_lastKnown.end();
                     if (known == m_lastKnown.end())
                     {

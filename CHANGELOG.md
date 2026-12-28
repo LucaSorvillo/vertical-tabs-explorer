@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.6.1 — 2026-12-28
+
+- Fixed: **Control Panel could wipe the saved tabs.** Its windows look like File Explorer's to other programs, and the
+  app counted them as such. Opened after a restart, Control Panel took the place of the saved session; closed last, it
+  was the only thing that came back; and it could stay invisible for up to 10 seconds while the app tried to add tabs
+  to it. The app now leaves Control Panel alone, and removes it from what older versions saved.
+- Fixed: opening File Explorer after a restart, **before the app had started**, replaced the saved session with that
+  window. The saved tabs now come back into it as soon as the app starts. If the app had been closed by hand, the saved
+  windows go to the <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> list instead.
+
 ## 1.6.0 — 2026-11-21
 
 - Folders bar: new tray option **Open groups on mouse hover, without clicking** (off by default, right under

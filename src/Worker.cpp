@@ -1,6 +1,7 @@
 #include "Worker.h"
 
 #include "Common.h"
+#include "ControlPanel.h"
 #include "ModShared.h"
 #include "TabColorFiles.h"
 
@@ -31,7 +32,7 @@ namespace xpx
             for (HWND window = FindWindowExW(nullptr, nullptr, L"CabinetWClass", nullptr); window;
                  window = FindWindowExW(nullptr, window, L"CabinetWClass", nullptr))
             {
-                if (!IsWindowVisible(window))
+                if (!IsWindowVisible(window) || IsControlPanelWindow(window))
                 {
                     continue;
                 }
@@ -58,13 +59,7 @@ namespace xpx
         // Finestra di Esplora file ancora esistente (un HWND può essere riciclato da un'altra finestra).
         bool IsExplorerFrame(HWND window)
         {
-            if (!window || !IsWindow(window))
-            {
-                return false;
-            }
-            wchar_t name[64]{};
-            GetClassNameW(window, name, ARRAYSIZE(name));
-            return EqualsIgnoreCase(name, L"CabinetWClass");
+            return window && IsWindow(window) && IsFileExplorerWindow(window);
         }
 
         // Stesse schede, nello stesso ordine (per riconoscere nella pila una finestra tornata con la sessione).
@@ -153,6 +148,25 @@ namespace xpx
             return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"PersistBrowsers",
                                 RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS &&
                    value != 0;
+        }
+
+        // Il file è stato scritto prima che partisse l'Esplora file di adesso (il processo della barra delle applicazioni),
+        // cioè prima dell'ultimo riavvio del PC (o di Esplora file, con la tray chiusa).
+        bool WrittenBeforeShell(std::wstring const& file)
+        {
+            WIN32_FILE_ATTRIBUTE_DATA data{};
+            const DWORD shell = ShellProcessId();
+            const HANDLE process = shell ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, shell) : nullptr;
+            if (!process)
+            {
+                return false;
+            }
+            FILETIME started{};
+            FILETIME ignored{};
+            const bool known = GetProcessTimes(process, &started, &ignored, &ignored, &ignored) &&
+                               GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &data);
+            CloseHandle(process);
+            return known && CompareFileTime(&data.ftLastWriteTime, &started) < 0;
         }
 
         // Schede ancora utilizzabili di una finestra salvata e indice della scheda attiva tra queste.
@@ -372,6 +386,10 @@ namespace xpx
 
     bool Worker::AcceptsForFeatures(HWND window) const
     {
+        if (IsControlPanelWindow(window))
+        {
+            return false; // non è Esplora file: lì niente "Torna su" e niente Ctrl+Maiusc+T
+        }
         std::scoped_lock lock(m_statusLock);
         // In modalità normale tutte le finestre (anche una appena aperta, non ancora letta); in modalità
         // prova solo quelle di prova, che sono le uniche considerate.
@@ -699,7 +717,9 @@ namespace xpx
     bool Worker::Accepts(Window const& window) const
     {
         return m_root.empty() ||
-               std::any_of(window.tabs.begin(), window.tabs.end(), [&](Tab const& tab) { return IsInsideFolder(tab.path, m_root); });
+               std::any_of(window.tabs.begin(), window.tabs.end(), [&](Tab const& tab) { return IsInsideFolder(tab.path, m_root); }) ||
+               (std::any_of(window.tabs.begin(), window.tabs.end(), [](Tab const& tab) { return IsControlPanelPath(tab.path); }) &&
+                DevCountsControlPanel()); // (solo per la prova che il Pannello di controllo non arrivi mai fin qui)
     }
 
     std::vector<Window> Worker::AdoptAll()
@@ -725,27 +745,47 @@ namespace xpx
         m_root = root;
         m_modeReady = true;
         m_modeTick = GetTickCount64();
-        m_session = LoadSession(SessionPath(!m_root.empty()));
+        const std::wstring sessionFile = SessionPath(!m_root.empty());
+        const bool beforeShell = WrittenBeforeShell(sessionFile); // (prima di riscriverlo)
+        m_session = LoadSession(sessionFile);
+        if (const size_t dropped = DropControlPanel(m_session.windows))
+        {
+            // Fino alla 1.6.0 anche il Pannello di controllo finiva nella sessione e nella pila: via, e si riscrivono.
+            m_sessionUnsaved = !SaveSession(sessionFile, m_session);
+            Log(L"Sessione salvata: %zu schede del Pannello di controllo tolte.", dropped);
+        }
         m_closed.clear();
         m_seen.clear();
         // Le schede chiuse di prima non c'entrano con la modalità nuova (in modalità prova si
         // riaprirebbe una cartella dell'utente, e viceversa): ogni modalità ha la sua pila su disco, e torna
         // quella (anche dopo un riavvio della tray o del PC, come le schede chiuse di Chrome).
         m_reopenStack.clear();
+        bool cleaned = false;
         for (auto& entry : LoadClosedStack(ClosedStackPath(!root.empty())))
         {
-            m_reopenStack.push_back(ClosedItem{ entry.wholeWindow, nullptr, std::move(entry.window), entry.index });
+            std::vector<Window> kept;
+            kept.push_back(std::move(entry.window));
+            cleaned = DropControlPanel(kept) > 0 || cleaned;
+            if (!kept.empty())
+            {
+                m_reopenStack.push_back(ClosedItem{ entry.wholeWindow, nullptr, std::move(kept.front()), entry.index });
+            }
         }
         if (m_reopenStack.size() > kMaxReopen)
         {
             m_reopenStack.erase(m_reopenStack.begin(), m_reopenStack.end() - static_cast<std::ptrdiff_t>(kMaxReopen));
         }
-        m_reopenDirty = false;
+        m_reopenDirty = cleaned;
         m_recordedTabs.clear();
-        // Le finestre già aperte sono "vecchie" (mai un ripristino su di loro) e sono la sessione attuale.
+        // Le finestre già aperte sono "vecchie" (mai un ripristino su di loro) e sono la sessione attuale; se quella salvata
+        // era un'altra, KeepSavedSession non la lascia andare persa.
         m_live.clear();
         for (auto& window : m_explorer->Snapshot())
         {
+            if (beforeShell && window.tabs.empty())
+            {
+                continue; // aperta da un attimo, non ancora leggibile: al prossimo controllo conta come appena aperta
+            }
             m_seen[window.hwnd] = m_modeTick;
             if (!window.tabs.empty() && Accepts(window))
             {
@@ -756,9 +796,92 @@ namespace xpx
             Describe(m_session, !m_root.empty()).c_str(), m_live.size());
         if (!m_live.empty())
         {
-            UpdateSession(FromLive(m_live));
+            KeepSavedSession(beforeShell);
+            if (!m_live.empty()) // (chiuso Esplora file mentre la sessione tornava: resta quella salvata)
+            {
+                UpdateSession(FromLive(m_live));
+            }
         }
         Publish();
+    }
+
+    std::vector<Window> Worker::NotOpen() const
+    {
+        std::vector<std::wstring> open;
+        for (auto const& window : m_live)
+        {
+            for (auto const& tab : window.tabs)
+            {
+                open.push_back(tab.path);
+            }
+        }
+        std::vector<Window> result;
+        for (auto const& window : m_session.windows)
+        {
+            size_t folders = 0;
+            size_t found = 0;
+            for (auto const& tab : window.tabs)
+            {
+                if (IsStart(tab.path))
+                {
+                    continue; // la cartella iniziale non dice niente: una finestra appena aperta ce l'ha comunque
+                }
+                ++folders;
+                const auto same = std::find_if(open.begin(), open.end(), [&tab](std::wstring const& path) { return EqualsIgnoreCase(path, tab.path); });
+                if (same != open.end())
+                {
+                    open.erase(same); // ogni scheda aperta vale per una sola di quelle salvate
+                    ++found;
+                }
+            }
+            if (found * 2 < folders)
+            {
+                result.push_back(window);
+            }
+        }
+        return result;
+    }
+
+    void Worker::KeepSavedSession(bool beforeShell)
+    {
+        std::vector<Window> missing = NotOpen();
+        if (missing.empty())
+        {
+            return; // di solito: la tray è ripartita con le stesse finestre aperte
+        }
+        const bool windowsRestores = m_root.empty() && PersistBrowsersEnabled();
+        if (beforeShell && !windowsRestores && Settings::Load().restoreOnOpen)
+        {
+            Log(L"Esplora file aperto prima che partisse la tray: la sessione di prima del riavvio torna adesso.");
+            m_session.windows = std::move(missing);
+            const Window opened = m_live.front();
+            // La finestra è lì da un po': se intanto l'utente è passato a un altro programma, il primo piano resta (o torna) a quello.
+            const HWND foreground = GetForegroundWindow();
+            const bool inUse = foreground && GetAncestor(foreground, GA_ROOT) == opened.hwnd;
+            RestoreInto(opened, inUse);
+            if (!inUse && foreground && IsWindow(foreground))
+            {
+                m_explorer->Activate(foreground);
+            }
+            m_live = AdoptAll();
+            ApplyTabColors(m_live);
+            return;
+        }
+        size_t kept = 0;
+        for (auto& window : missing)
+        {
+            // Chiusa con la tray in funzione, è già nella pila.
+            if (std::none_of(m_reopenStack.begin(), m_reopenStack.end(),
+                             [&window](ClosedItem const& item) { return item.wholeWindow && SameTabs(item.window, window); }))
+            {
+                PushClosed(ClosedItem{ true, nullptr, std::move(window) });
+                ++kept;
+            }
+        }
+        if (kept)
+        {
+            Log(L"Le finestre aperte non sono quelle della sessione salvata: %zu da riaprire con Ctrl+Maiusc+T.", kept);
+        }
     }
 
     void Worker::UpdateSession(Session const& session)
@@ -1038,10 +1161,13 @@ namespace xpx
 
     void Worker::PushClosed(ClosedItem item)
     {
+        // Il Pannello di controllo non è una cartella da riaprire (una scheda ci passa solo per un attimo, chiudendosi).
+        std::erase_if(item.window.tabs, [](Tab const& tab) { return IsControlPanelPath(tab.path); });
         if (item.window.tabs.empty())
         {
             return;
         }
+        item.window.active = std::clamp(item.window.active, 0, static_cast<int>(item.window.tabs.size()) - 1);
         // Come la sessione salvata: solo i percorsi delle cartelle, niente altro.
         for (auto& tab : item.window.tabs)
         {
@@ -1279,7 +1405,7 @@ namespace xpx
         return false;
     }
 
-    void Worker::RestoreInto(Window const& opened)
+    void Worker::RestoreInto(Window const& opened, bool activate)
     {
         const ULONGLONG start = GetTickCount64();
         Session session = m_session;
@@ -1338,7 +1464,10 @@ namespace xpx
             step(L"altre finestre");
         }
         // Quella aperta dall'utente davanti alle altre.
-        m_explorer->Activate(target);
+        if (activate)
+        {
+            m_explorer->Activate(target);
+        }
         ForgetRestored(session);
         std::vector<Tab> lost;
         for (const size_t index : missing)

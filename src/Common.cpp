@@ -68,6 +68,11 @@ namespace xpx
         return std::string_view(buffer, read).find("external") != std::string_view::npos ? DevMerge::External : DevMerge::On;
     }
 
+    bool DevCountsControlPanel()
+    {
+        return GetFileAttributesW((DataDirectory() + L"\\dev-controlpanel.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
+    }
+
     std::wstring DevFilterRoot()
     {
         const HANDLE file = CreateFileW(DevFilterPath().c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,

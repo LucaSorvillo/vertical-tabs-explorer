@@ -16,6 +16,12 @@
 // Una finestra è "chiusa" solo quando non esiste più: se per un momento non se ne riescono a leggere le
 // schede (Esplora file occupato, scheda in caricamento) resta com'era. E il ripristino scatta solo per
 // una finestra comparsa da poco, mai per una che c'era già.
+//
+// Se quando la tray parte ci sono già finestre aperte, di norma sono quelle della sessione (tray riavviata). Se sono altre,
+// la sessione salvata non si butta: dopo un riavvio del PC torna nella finestra aperta, altrimenti va nella pila di
+// Ctrl+Maiusc+T (vedi KeepSavedSession).
+//
+// Il Pannello di controllo non è Esplora file (ControlPanel.h): le sue finestre qui non esistono, né aperte né chiuse.
 
 #include "BackToTop.h"
 #include "Explorer.h"
@@ -86,6 +92,13 @@ namespace xpx
         // Solo la posizione delle finestre (lettura locale, senza chiamare Esplora file).
         void RefreshPlacements();
         void SwitchMode(std::wstring const& root);
+        // La tray parte (o cambia modalità) con finestre già aperte che non sono quelle della sessione salvata. Se la sessione
+        // è di prima dell'ultimo avvio di Esplora file, cioè del riavvio del PC (beforeShell), l'utente ha aperto Esplora file
+        // prima che la tray partisse: la sessione torna lì, come riaprendolo. Altrimenti la tray era chiusa mentre l'utente
+        // lavorava: le finestre salvate vanno nella pila di Ctrl+Maiusc+T. In nessun caso si perdono.
+        void KeepSavedSession(bool beforeShell);
+        // Finestre della sessione salvata che non sono aperte: meno di metà delle loro cartelle è in una scheda aperta.
+        std::vector<Window> NotOpen() const;
         void UpdateSession(Session const& session);
         Session ClosedTogether() const;
         // La finestra fa parte della sessione (in modalità prova: ha una scheda nella cartella della prova).
@@ -109,7 +122,8 @@ namespace xpx
         // finestra). false se non c'era niente da riaprire: le pressioni in attesa non si usano.
         bool ReopenClosed(HWND active);
         bool IsStart(std::wstring const& path) const;
-        void RestoreInto(Window const& opened);
+        // activate: alla fine la finestra passa in primo piano (l'utente l'ha appena aperta).
+        void RestoreInto(Window const& opened, bool activate = true);
         void RestoreAll();
         void Publish();
         // Il velo va teso se aprendo Esplora file scatterebbe il ripristino.

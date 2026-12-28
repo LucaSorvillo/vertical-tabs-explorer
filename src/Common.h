@@ -36,6 +36,9 @@ namespace xpx
         External,
     };
     DevMerge DevMergeMode();
+    // In modalità prova, con dev-controlpanel.txt, una finestra del Pannello di controllo conta come finestra di prova: se la
+    // tray smettesse di riconoscerla (ControlPanel.h) entrerebbe nella sessione di prova, e Test-ControlPanel.ps1 fallirebbe.
+    bool DevCountsControlPanel();
 
     // Sessione salvata: session.txt (session-dev.txt in modalità prova).
     std::wstring SessionPath(bool devMode);

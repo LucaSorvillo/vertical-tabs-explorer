@@ -18,6 +18,7 @@
 // solo se attivata dal menu.
 
 #include "Common.h"
+#include "ControlPanel.h"
 #include "Injector.h"
 #include "ModManager.h"
 #include "ModShared.h"
@@ -102,12 +103,7 @@ namespace
     HWND ForegroundExplorerWindow()
     {
         const HWND foreground = GetForegroundWindow();
-        wchar_t name[64]{};
-        if (foreground)
-        {
-            GetClassNameW(foreground, name, ARRAYSIZE(name));
-        }
-        return xpx::EqualsIgnoreCase(name, L"CabinetWClass") ? foreground : nullptr;
+        return xpx::IsFileExplorerWindow(foreground) ? foreground : nullptr;
     }
 
     bool IsAutostartEnabled()

@@ -1,6 +1,7 @@
 #include "ModManager.h"
 
 #include "Common.h"
+#include "ControlPanel.h"
 #include "Injector.h"
 #include "ModShared.h"
 #include "Settings.h"
@@ -163,7 +164,8 @@ namespace xpx
         for (HWND window = FindWindowExW(nullptr, nullptr, L"CabinetWClass", nullptr); window;
              window = FindWindowExW(nullptr, window, L"CabinetWClass", nullptr))
         {
-            if (!IsWindowVisible(window))
+            // Il Pannello di controllo sta in un explorer.exe suo, senza la barra delle schede: la mod lì non ha niente da fare.
+            if (!IsWindowVisible(window) || IsControlPanelWindow(window))
             {
                 continue;
             }

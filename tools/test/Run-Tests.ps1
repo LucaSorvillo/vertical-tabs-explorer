@@ -193,7 +193,7 @@ try {
     Remove-Item -LiteralPath $G -Force
     $r = Open-AndWaitRestore $T
     $names = @(Get-TabNamesWide $r.Hwnd)
-    Check 'Cartella virtuale ripristinata, cartella sparita saltata' ($r.Restored -and ($names -join ',') -eq 'F,A,B,C,Questo PC') ($names -join ',')
+    Check 'Cartella virtuale ripristinata, cartella sparita saltata' ($r.Restored -and ($names -join ',') -eq "F,A,B,C,$(Ui 'This PC' 'Questo PC')") ($names -join ',')
     Close-TestWindows
 
     # --- 7. Opzione spenta ----------------------------------------------------------------------

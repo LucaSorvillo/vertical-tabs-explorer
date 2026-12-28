@@ -109,6 +109,9 @@ Riaprendo Esplora file, le finestre tornano:
   si riaprono dov'erano.
 - Se un programma apre una cartella precisa ("Mostra nella cartella"), quella resta la scheda attiva e le schede
   della sessione si aggiungono accanto.
+- Se apri Esplora file subito dopo un riavvio, prima che l'app sia partita, le schede tornano appena parte.
+
+Il Pannello di controllo non fa parte della sessione: aprirlo o chiuderlo non cambia mai le tue schede.
 
 Ogni finestra **compare già completa**: resta invisibile mentre si costruiscono le sue schede, poi appare tutta
 insieme (circa 0,3 s in più per ogni scheda in più). Le cartelle che non esistono più vengono saltate. **Riapri

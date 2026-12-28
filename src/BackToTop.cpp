@@ -1,6 +1,7 @@
 #include "BackToTop.h"
 
 #include "Common.h"
+#include "ControlPanel.h"
 #include "ModShared.h"
 
 #include <commctrl.h>
@@ -274,7 +275,7 @@ namespace xpx
             {
                 self->Refresh();
             }
-            else if (ClassOf(hwnd) == L"CabinetWClass")
+            else if (IsFileExplorerWindow(hwnd))
             {
                 // Finestra di Esplora file ripristinata da icona mentre era in primo piano un'altra finestra:
                 // il primo piano può arrivarle poco dopo senza un evento utile, lo si ricontrolla per un po'.
@@ -311,7 +312,7 @@ namespace xpx
 
     void BackToTop::OnForeground(HWND window)
     {
-        const bool frame = window && IsWindow(window) && ClassOf(window) == L"CabinetWClass";
+        const bool frame = window && IsWindow(window) && IsFileExplorerWindow(window); // (il Pannello di controllo no)
         const bool accepted = frame && (!m_accepts || m_accepts(window));
         if (window != m_lastForegroundSeen)
         {

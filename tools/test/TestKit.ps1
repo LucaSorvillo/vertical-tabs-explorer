@@ -21,7 +21,8 @@ $XpxItalianUi = [Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLangua
 function Ui([string]$English, [string]$Italian) { if ($XpxItalianUi) { $Italian } else { $English } }
 
 $XpxRepo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-$XpxExe = Join-Path $XpxRepo 'build\bin\VTabsExplorer.exe'
+# (XPX_TEST_EXE: un'altra build della tray, per confrontare il comportamento di due versioni con la stessa prova)
+$XpxExe = if ($env:XPX_TEST_EXE) { $env:XPX_TEST_EXE } else { Join-Path $XpxRepo 'build\bin\VTabsExplorer.exe' }
 $XpxData = Join-Path $env:LOCALAPPDATA 'VTabsExplorer'
 $XpxTestRoot = Join-Path $env:TEMP 'xpx-test'
 $XpxDevFilter = Join-Path $XpxData 'dev-filter.txt'
