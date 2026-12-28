@@ -319,6 +319,40 @@ namespace xpx
         return ToIdList(tab) != nullptr;
     }
 
+    std::wstring Explorer::NameOf(Tab const& tab)
+    {
+        std::wstring name;
+        if (!IsFileSystemPath(tab.path))
+        {
+            if (IsValidIdList(tab.idList))
+            {
+                name = DisplayName(reinterpret_cast<PCIDLIST_ABSOLUTE>(tab.idList.data()));
+            }
+            else if (const auto pidl = ToIdList(tab))
+            {
+                name = DisplayName(pidl.get());
+            }
+            return name.empty() ? tab.path : name;
+        }
+        if (GetDriveTypeW(tab.path.substr(0, 3).c_str()) == DRIVE_FIXED)
+        {
+            if (const auto pidl = ToIdList(tab))
+            {
+                name = DisplayName(pidl.get());
+            }
+        }
+        if (name.empty())
+        {
+            name = tab.path;
+            while (name.size() > 1 && name.back() == L'\\')
+            {
+                name.pop_back();
+            }
+            name = name.substr(name.find_last_of(L'\\') + 1); // (senza barre: tutto, es. "D:")
+        }
+        return name;
+    }
+
     void Explorer::Reset()
     {
         m_shellWindows.Reset();

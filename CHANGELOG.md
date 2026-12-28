@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.0 — 2026-12-28
+
+- New in the tray menu: **Recently closed windows**. It lists the windows you closed, the latest first: how many tabs
+  they had, the names of their folders (the active tab's first) and when you closed them. One click reopens the whole
+  window next to the ones already open. With File Explorer closed, only the window you picked opens. The others stay in
+  the list.
+- After a restart of the PC, the windows of the last session are in the list too, until File Explorer brings them back.
+- The app now remembers the last 25 closed tabs **and** the last 15 closed windows. It used to remember 25 entries in
+  all, so closing tabs pushed the windows out. Closing the same window twice no longer leaves two copies.
+
 ## 1.6.1 — 2026-12-28
 
 - Fixed: **Control Panel could wipe the saved tabs.** Its windows look like File Explorer's to other programs, and the

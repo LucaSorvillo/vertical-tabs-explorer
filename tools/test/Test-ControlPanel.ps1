@@ -88,12 +88,8 @@ function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
     Write-Host ('{0} {1}{2}' -f $(if ($Ok) { '[OK]  ' } else { '[FAIL]' }), $Name, $(if ($Detail) { "  ($Detail)" } else { '' }))
 }
 function Run-Section([string]$Number) { -not $Only -or $Only -contains $Number }
-$logPath = Join-Path $XpxData 'logs\vtabsexplorer.log'
-function LogCount { if (Test-Path $logPath) { @(Get-Content $logPath -Encoding UTF8).Count } else { 0 } }
-function LogSince([int]$From) { if (Test-Path $logPath) { @(Get-Content $logPath -Encoding UTF8 | Select-Object -Skip $From) } }
 $devControlPanel = Join-Path $XpxData 'dev-controlpanel.txt'
 $devMerge = Join-Path $XpxData 'dev-merge.txt'
-$devClosed = Join-Path $XpxData 'closed-dev.txt'
 $cpHome = '::{26EE0668-A00A-44D7-9371-BEB064C98683}'
 $cpPrograms = "$cpHome\8\::{7B81BE6A-CE2B-4676-A29E-EB907A5126C5}"
 $ours = New-Object System.Collections.Generic.List[int64] # finestre del Pannello aperte dalla prova
@@ -109,39 +105,6 @@ function Open-ControlPanel([string]$Applet, [int]$FollowMs = 2500) {
 function Close-ControlPanel {
     foreach ($h in [XpxControlPanel]::Frames()) { $ours.Add($h); Close-Window $h }
     Wait-Until { [XpxControlPanel]::Frames().Count -eq 0 } 6000 | Out-Null
-}
-# Tray riavviata in modalità prova; $Prepare gira a tray ferma
-function Restart-DevTray([scriptblock]$Prepare = {}) {
-    Stop-Tray
-    # (una tray impegnata in un ripristino esce solo quando ha finito)
-    if (-not (Wait-Until { -not (Get-Process VTabsExplorer -ErrorAction SilentlyContinue) } 60000)) { throw 'la tray non si è chiusa' }
-    & $Prepare
-    $from = LogCount
-    Start-Tray
-    if (-not (Wait-Until { (LogSince $from) -match 'Modalità prova' } 8000)) { throw 'la tray non è partita in modalità prova' }
-    $from
-}
-# File della sessione o della pila: finestre come "A,*B,C" (asterisco = attiva); "CP" = Programmi e funzionalità
-function Write-Saved([string]$File, [string]$Header, [string[]]$Windows, [string[]]$Kinds) {
-    $lines = @("$Header 1")
-    for ($i = 0; $i -lt $Windows.Count; $i++) {
-        $tabs = $Windows[$i] -split ','
-        $lines += ('window ' + $(if ($Kinds) { $Kinds[$i] } else { '' })).TrimEnd()
-        $lines += 'active ' + [Math]::Max(0, [array]::IndexOf(@($tabs | ForEach-Object { $_.StartsWith('*') }), $true))
-        # (mai $t: per PowerShell è la stessa variabile di $T, la cartella della prova)
-        foreach ($name in $tabs) { $n = $name.TrimStart('*'); $lines += 'tab ' + $(if ($n -eq 'CP') { $cpPrograms } else { Join-Path $T $n }) }
-    }
-    [IO.File]::WriteAllText($File, (($lines -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false))
-}
-# Pila di Ctrl+Maiusc+T di prova: "finestra[A,B] schede[C]"
-function Format-Stack {
-    if (-not (Test-Path $devClosed)) { return '' }
-    $out = @(); $kind = ''; $tabs = @()
-    foreach ($l in @(Get-Content $devClosed -Encoding UTF8) + 'window') {
-        if ($l -like 'window*') { if ($tabs.Count) { $out += "$kind[$($tabs -join ',')]" }; $kind = if ($l -like '*whole*') { 'finestra' } else { 'schede' }; $tabs = @() }
-        elseif ($l -like 'tab *') { $p = $l.Substring(4); $tabs += $(if ($p -like "$cpHome*") { 'CP' } else { Short $p }) }
-    }
-    $out -join ' '
 }
 function Session { (Format-DevSession) -replace '<virtuale>', 'virtuale' }
 function Names([int64]$Hwnd) { (Get-TabPaths $Hwnd | ForEach-Object { Short $_ }) -join ',' }
@@ -168,8 +131,8 @@ try {
     $base = '[A,*B,C]'
     # Sessione di partenza della prova, senza finestre aperte
     $fresh = {
-        Remove-Item -LiteralPath $devClosed, $XpxDevArm, $devMerge -ErrorAction SilentlyContinue
-        Write-Saved $XpxDevSession 'VTabsExplorer-session' @('A,*B,C')
+        Remove-Item -LiteralPath $XpxDevClosed, $XpxDevArm, $devMerge -ErrorAction SilentlyContinue
+        Write-SavedWindows $XpxDevSession @('A,*B,C')
         Set-XpxOption 'Session' 'RestoreOnOpen' '1'
         Set-XpxOption 'ReopenTab' 'Enabled' '1'
         Set-XpxOption 'Tabs' 'OpenInTabs' '0'
@@ -195,7 +158,7 @@ try {
             Check "$(if ($applet) { 'Programmi e funzionalità' } else { 'pagina principale' }): visibile subito, mai nascosta" ($seen.HiddenMs -le 100) "nascosta per $($seen.HiddenMs) ms"
             if ($applet) { Start-Sleep -Milliseconds 800 } else { Close-ControlPanel; Start-Sleep -Milliseconds 1200 }
         }
-        $log = LogSince $from
+        $log = Get-XpxLogSince $from
         Check '  nessun ripristino e nessuna scheda chiesta al Pannello' (@($log | Where-Object { $_ -match 'Esplora file riaperto|nuova scheda' }).Count -eq 0) "righe: $(@($log | Where-Object { $_ -match 'Esplora file riaperto|nuova scheda' }).Count)"
         Check '  sessione com''era' ((Session) -eq $base) (Session)
 
@@ -213,15 +176,15 @@ try {
         '--- 4. si chiude Esplora file, e solo dopo il Pannello'
         if ($w) { Add-TestTab $w (Join-Path $T 'D'); Wait-Until { (Session) -match 'D\]$' } 6000 | Out-Null }
         $full = Session
-        $from = LogCount
+        $from = Get-XpxLogCount
         Close-TestWindows
-        $seenClosed = Wait-Until { (LogSince $from) -match 'Esplora file chiuso: ricordate 1 finestra, 4 schede' } 6000
+        $seenClosed = Wait-Until { (Get-XpxLogSince $from) -match 'Esplora file chiuso: ricordate 1 finestra, 4 schede' } 6000
         Check 'chiuso Esplora file con il Pannello aperto: ricordate le sue schede' ($seenClosed -and (Session) -eq $full -and $full -match 'A,B,C,\*?D') "$full -> $(Session)"
         Start-Sleep -Milliseconds 6000 # (oltre i 5 s entro cui due finestre contano come chiuse insieme)
         Close-ControlPanel
         Start-Sleep -Milliseconds 2500
         Check '  chiuso anche il Pannello, dopo: ancora quelle' ((Session) -eq $full) (Session)
-        Check '  nella pila di Ctrl+Maiusc+T il Pannello non c''è' ((Format-Stack) -notmatch 'CP') (Format-Stack)
+        Check '  nella pila di Ctrl+Maiusc+T il Pannello non c''è' ((Format-ClosedStack) -notmatch 'virtuale') (Format-ClosedStack)
     }
 
     if (Run-Section '5') {
@@ -262,7 +225,7 @@ try {
         Start-Sleep -Milliseconds 1200
         Check 'Esplora file chiude la scheda e apre il Pannello a parte' ($seen.Hwnd -and (Names $w) -eq 'A') "[$(Names $w)]"
         Check '  nella sessione resta solo la finestra di Esplora file' ((Session) -eq '[*A]') (Session)
-        Check '  nella pila c''è la scheda con la cartella di prima, non il Pannello' ((Format-Stack) -eq 'schede[B]') (Format-Stack)
+        Check '  nella pila c''è la scheda con la cartella di prima, non il Pannello' ((Format-ClosedStack) -eq 'schede[B]') (Format-ClosedStack)
         # La stessa cosa con una scheda sola: la finestra di Esplora file si chiude
         $before = [XpxControlPanel]::Frames()
         (Get-ShellTabs | Where-Object { $_.Hwnd -eq $w } | Select-Object -First 1).Item.Navigate2("shell:$cpHome")
@@ -272,7 +235,7 @@ try {
         Start-Sleep -Milliseconds 1500
         Close-ControlPanel
         Start-Sleep -Milliseconds 2000
-        Check '  con una scheda sola: la sessione ricorda la cartella, non il Pannello' ((Session) -eq '[*A]' -and (Format-Stack) -notmatch 'CP') "$(Session); pila $(Format-Stack)"
+        Check '  con una scheda sola: la sessione ricorda la cartella, non il Pannello' ((Session) -eq '[*A]' -and (Format-ClosedStack) -notmatch 'virtuale') "$(Session); pila $(Format-ClosedStack)"
         Close-TestWindows
     }
 
@@ -289,7 +252,7 @@ try {
         $cpPid = [XpxControlPanel]::PidOf($seen.Hwnd)
         Start-Sleep -Milliseconds 7000 # (la mod entra 1,5 s dopo la comparsa di una finestra; il controllo passa ogni 1,5 s)
         $loaded = (& $withMod) -contains $cpPid
-        $injected = @(LogSince $from | Where-Object { $_ -match "mod (non )?caricata nel processo $cpPid\b" }).Count
+        $injected = @(Get-XpxLogSince $from | Where-Object { $_ -match "mod (non )?caricata nel processo $cpPid\b" }).Count
         Check 'la tray non porta la mod nel processo del Pannello' ($injected -eq 0 -and -not $loaded -and $old -notcontains $cpPid) "tentativi $injected; mod presente $loaded"
         Close-ControlPanel
     }
@@ -298,16 +261,17 @@ try {
         '--- 8. file scritti dalle versioni fino alla 1.6.0, con dentro il Pannello'
         Restart-DevTray {
             & $fresh
-            Write-Saved $XpxDevSession 'VTabsExplorer-session' @('*CP', 'A,CP,*B')
-            Write-Saved $devClosed 'VTabsExplorer-closed' @('*C', '*CP', 'D,*CP', '*CP') @('tabs at 1', 'tabs at 2', 'whole', 'whole')
+            Write-SavedWindows $XpxDevSession @("*$cpPrograms", "A,$cpPrograms,*B")
+            Write-SavedWindows $XpxDevClosed @('*C', "*$cpPrograms", "D,*$cpPrograms", "*$cpPrograms") @('tabs at 1', 'tabs at 2', 'whole', 'whole')
         } | Out-Null
         Check 'sessione: via le schede del Pannello, la scheda attiva resta la stessa' (Wait-Until { (Session) -eq '[A,*B]' } 5000) (Session)
-        Check '  pila: restano solo le cartelle, nello stesso ordine' (Wait-Until { (Format-Stack) -eq 'schede[C] finestra[D]' } 5000) (Format-Stack)
+        # (in cima la sessione salvata: con Esplora file chiuso le sue finestre stanno tra quelle chiuse di recente)
+        Check '  pila: restano solo le cartelle, nello stesso ordine' (Wait-Until { (Format-ClosedStack) -eq 'schede[C] finestra[D] finestra[A,B]' } 5000) (Format-ClosedStack)
         # Sessione con solo il Pannello: niente da riaprire
-        $from = Restart-DevTray { & $fresh; Write-Saved $XpxDevSession 'VTabsExplorer-session' @('*CP') }
+        $from = Restart-DevTray { & $fresh; Write-SavedWindows $XpxDevSession @("*$cpPrograms") }
         $w = Open-TestWindow $T
         Start-Sleep -Milliseconds 2500
-        Check '  sessione con solo il Pannello: Esplora file si apre normalmente' (@(LogSince $from | Where-Object { $_ -match 'Esplora file riaperto' }).Count -eq 0 -and [XpxControlPanel]::Frames().Count -eq 0 -and [XpxKit]::IsWindow([IntPtr]$w)) (Session)
+        Check '  sessione con solo il Pannello: Esplora file si apre normalmente' (@(Get-XpxLogSince $from | Where-Object { $_ -match 'Esplora file riaperto' }).Count -eq 0 -and [XpxControlPanel]::Frames().Count -eq 0 -and [XpxKit]::IsWindow([IntPtr]$w)) (Session)
         Close-TestWindows
     }
 
@@ -322,7 +286,7 @@ try {
         # Tray riavviata con le stesse schede aperte: niente doppioni, anche se il file è ancora quello di ieri
         Restart-DevTray { (Get-Item $XpxDevSession).LastWriteTime = $yesterday } | Out-Null
         Start-Sleep -Milliseconds 3500
-        Check '  tray riavviata di nuovo con le stesse schede aperte: nessun doppione' ((Names $script:w9) -eq 'A,B,C' -and @(Get-TestWindows).Count -eq 1 -and (Format-Stack) -eq '') "[$(Names $script:w9)]; finestre di prova $(@(Get-TestWindows).Count); pila '$(Format-Stack)'"
+        Check '  tray riavviata di nuovo con le stesse schede aperte: nessun doppione' ((Names $script:w9) -eq 'A,B,C' -and @(Get-TestWindows).Count -eq 1 -and (Format-ClosedStack) -eq '') "[$(Names $script:w9)]; finestre di prova $(@(Get-TestWindows).Count); pila '$(Format-ClosedStack)'"
         Close-TestWindows
         # Finestra su una cartella precisa: resta la scheda attiva, la sessione accanto
         Restart-DevTray { & $fresh; $script:w9 = Open-TestWindow (Join-Path $T 'D'); (Get-Item $XpxDevSession).LastWriteTime = $yesterday } | Out-Null
@@ -333,12 +297,12 @@ try {
         # Sessione recente (tray chiusa a mano e riavviata con un'altra finestra aperta): non si riapre da sola, resta recuperabile
         Restart-DevTray { & $fresh; $script:w9 = Open-TestWindow (Join-Path $T 'D'); (Get-Item $XpxDevSession).LastWriteTime = Get-Date } | Out-Null
         Start-Sleep -Milliseconds 3500
-        Check 'sessione recente: la finestra aperta resta com''è, le schede salvate vanno nella pila' ((Names $script:w9) -eq 'D' -and (Session) -eq '[*D]' -and (Format-Stack) -eq 'finestra[A,B,C]') "[$(Names $script:w9)]; sessione $(Session); pila $(Format-Stack)"
+        Check 'sessione recente: la finestra aperta resta com''è, le schede salvate vanno nella pila' ((Names $script:w9) -eq 'D' -and (Session) -eq '[*D]' -and (Format-ClosedStack) -eq 'finestra[A,B,C]') "[$(Names $script:w9)]; sessione $(Session); pila $(Format-ClosedStack)"
         # Opzione spenta: non si riapre niente, ma le schede restano recuperabili
         Close-TestWindows
         Restart-DevTray { & $fresh; Set-XpxOption 'Session' 'RestoreOnOpen' '0'; $script:w9 = Open-TestWindow (Join-Path $T 'D'); (Get-Item $XpxDevSession).LastWriteTime = $yesterday } | Out-Null
         Start-Sleep -Milliseconds 3500
-        Check '  opzione "Riapri le cartelle" spenta: non si riapre niente, le schede salvate vanno nella pila' ((Names $script:w9) -eq 'D' -and (Format-Stack) -eq 'finestra[A,B,C]') "[$(Names $script:w9)]; pila $(Format-Stack)"
+        Check '  opzione "Riapri le cartelle" spenta: non si riapre niente, le schede salvate vanno nella pila' ((Names $script:w9) -eq 'D' -and (Format-ClosedStack) -eq 'finestra[A,B,C]') "[$(Names $script:w9)]; pila $(Format-ClosedStack)"
         Close-TestWindows
     }
 }
@@ -351,7 +315,7 @@ finally {
     Set-Arm $false
     Close-TestWindowsAs $userPlacement
     Stop-Tray
-    Remove-Item -LiteralPath $devControlPanel, $devMerge, $XpxDevFilter, $XpxDevSession, $devClosed -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $devControlPanel, $devMerge, $XpxDevFilter, $XpxDevSession, $XpxDevClosed -ErrorAction SilentlyContinue
     if ($settingsBefore) { [IO.File]::WriteAllBytes($settingsFile, $settingsBefore) }
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
     Start-Tray

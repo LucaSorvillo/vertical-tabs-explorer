@@ -49,6 +49,14 @@ namespace xpx
             size_t savedTabs = 0;
             bool devMode = false;
         };
+        // Finestra chiusa di recente, per l'elenco nel menu della tray.
+        struct ClosedWindow
+        {
+            ULONGLONG id = 0;                // da passare a RequestReopenWindow
+            size_t tabs = 0;
+            std::vector<std::wstring> names; // cartelle: prima quella che era attiva, poi le altre in ordine (solo le prime)
+            long long closedAt = 0;          // secondi dal 1970 (UTC); 0 = non si sa
+        };
 
         Worker() = default;
         ~Worker();
@@ -67,6 +75,12 @@ namespace xpx
         // quel momento (vi si riapre una scheda la cui finestra non c'è più); si può chiamare da
         // qualunque thread.
         void RequestReopen(HWND window);
+        // Finestre chiuse, dalla più recente: le finestre intere della pila di Ctrl+Maiusc+T, tranne quelle con la sola cartella
+        // iniziale (non c'è niente da riaprire). Pronte: il menu della tray non aspetta.
+        std::vector<ClosedWindow> ClosedWindows() const;
+        // Riapre quella finestra (scelta dal menu della tray), con tutte le sue schede, accanto a quelle aperte. Se intanto è
+        // uscita dall'elenco non succede niente. Vale anche con Ctrl+Maiusc+T spento.
+        void RequestReopenWindow(ULONGLONG id);
         // Fine della sessione di Windows: da qui in poi la sessione salvata non cambia più.
         void SetEnding(bool ending);
         Status GetStatus() const;
@@ -85,6 +99,15 @@ namespace xpx
             HWND from = nullptr;      // finestra da cui veniva la scheda (può essere già chiusa)
             Window window;            // la finestra chiusa, o la sola scheda chiusa in window.tabs[0]
             int index = -1;           // posto che aveva la scheda nella sua finestra (-1 = non noto: si riapre in fondo)
+            long long closedAt = 0;   // quando è stata chiusa (secondi dal 1970, UTC); 0 = non si sa
+            ULONGLONG id = 0;         // la riconosce anche se la pila cambia mentre il menu della tray è aperto
+            std::vector<std::wstring> names; // solo finestre intere: vedi ClosedWindow::names
+        };
+        enum class Reopening
+        {
+            Done,
+            Gone,   // nessuna delle sue cartelle è più utilizzabile
+            Failed, // Esplora file non ha aperto la finestra: niente è cambiato
         };
 
         void Run();
@@ -106,8 +129,16 @@ namespace xpx
         // Finestre aperte con schede note e accettate (dopo un ripristino).
         std::vector<Window> AdoptAll();
         bool ShouldRestore(Window const& opened, Settings const& settings, ULONGLONG now) const;
-        // Mette una scheda o una finestra chiusa nella pila di Ctrl+Maiusc+T.
+        // Mette una scheda o una finestra appena chiusa nella pila di Ctrl+Maiusc+T.
         void PushClosed(ClosedItem item);
+        // In cima alla pila. Una finestra prende il posto di una uguale chiusa prima (stesse schede). Limiti separati: le schede,
+        // che si chiudono molto più spesso, non mandano via le finestre dall'elenco della tray.
+        void AddToReopenStack(ClosedItem item);
+        // Finestre salvate che non sono aperte: nella pila, se non ci sono già. Restituisce quante ne ha aggiunte.
+        size_t KeepClosed(std::vector<Window> windows);
+        std::vector<std::wstring> NamesOf(Window const& window) const;
+        // Prepara l'elenco per il menu della tray (ClosedWindows).
+        void PublishClosed();
         // Scrive la pila su disco (closed.txt / closed-dev.txt) se è cambiata: resta riavviando la tray o il PC.
         void SaveReopenStack();
         // Toglie dalla pila le finestre appena tornate con il ripristino della sessione.
@@ -121,6 +152,10 @@ namespace xpx
         // Riapre l'ultima della pila (active: la finestra in primo piano, per le schede senza più
         // finestra). false se non c'era niente da riaprire: le pressioni in attesa non si usano.
         bool ReopenClosed(HWND active);
+        // Riapre una finestra chiusa, già tolta dalla pila da chi chiama (che la rimette a posto se non si apre).
+        Reopening ReopenWindow(ClosedItem const& item);
+        // La finestra scelta dal menu della tray.
+        void ReopenChosen(ULONGLONG id);
         bool IsStart(std::wstring const& path) const;
         // activate: alla fine la finestra passa in primo piano (l'utente l'ha appena aperta).
         void RestoreInto(Window const& opened, bool activate = true);
@@ -150,6 +185,8 @@ namespace xpx
         mutable std::mutex m_statusLock;
         Status m_status;
         std::vector<HWND> m_publishedWindows; // finestre considerate (sotto m_statusLock)
+        std::vector<ClosedWindow> m_closedWindows; // elenco per il menu della tray (sotto m_statusLock)
+        std::vector<ULONGLONG> m_chosenWindows;    // scelte lì e ancora da riaprire (sotto m_statusLock)
         Veil m_veil;
         BackToTop m_backToTop;
         Hotkey m_hotkey;
@@ -171,6 +208,7 @@ namespace xpx
         };
         std::vector<Closed> m_closed;                      // finestre chiuse di recente
         std::vector<ClosedItem> m_reopenStack;             // da riaprire con Ctrl+Maiusc+T (l'ultima in fondo); copia su disco
+        ULONGLONG m_lastClosedId = 0;                      // ultimo numero dato a una voce della pila
         bool m_reopenDirty = false;                        // pila cambiata e non ancora scritta
         bool m_reopenSaveLogged = false;
         std::vector<HWND> m_recordedTabs;                  // schede già messe nella pila (per non contarle due volte)

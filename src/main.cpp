@@ -61,6 +61,9 @@ namespace
         IdExitKeepMods, // --exit --keep-mods (non nel menu)
         IdNavBarHoverOpen,
     };
+    constexpr UINT kClosedWindowFirst = 1000; // righe di "Finestre chiuse di recente": questo più la posizione nell'elenco
+    // Le finestre dell'ultimo menu mostrato (thread della tray): il clic su una riga vale per quella che si è letta.
+    std::vector<xpx::Worker::ClosedWindow> g_closedMenu;
 
     std::wstring TrayExitedPath()
     {
@@ -188,13 +191,89 @@ namespace
         Shell_NotifyIconW(NIM_DELETE, &data);
     }
 
+    std::wstring CountTabs(size_t tabs)
+    {
+        return std::to_wstring(tabs) + (tabs == 1 ? xpx::Tr(L" tab", L" scheda") : xpx::Tr(L" tabs", L" schede"));
+    }
+
     std::wstring Count(size_t windows, size_t tabs)
     {
-        if (!xpx::UiItalian())
+        return std::to_wstring(windows) + (windows == 1 ? xpx::Tr(L" window, ", L" finestra, ") : xpx::Tr(L" windows, ", L" finestre, ")) + CountTabs(tabs);
+    }
+
+    // "oggi 14:42", "ieri 18:03", "23 dic 10:15" (con l'anno, se non è questo). Vuoto se non si sa.
+    std::wstring When(long long closedAt)
+    {
+        if (closedAt <= 0)
         {
-            return std::to_wstring(windows) + (windows == 1 ? L" window, " : L" windows, ") + std::to_wstring(tabs) + (tabs == 1 ? L" tab" : L" tabs");
+            return {};
         }
-        return std::to_wstring(windows) + (windows == 1 ? L" finestra, " : L" finestre, ") + std::to_wstring(tabs) + (tabs == 1 ? L" scheda" : L" schede");
+        const ULONGLONG ticks = (static_cast<ULONGLONG>(closedAt) + 11'644'473'600ULL) * 10'000'000ULL;
+        const FILETIME utc{ static_cast<DWORD>(ticks), static_cast<DWORD>(ticks >> 32) };
+        SYSTEMTIME utcTime{};
+        SYSTEMTIME time{};
+        SYSTEMTIME now{};
+        if (!FileTimeToSystemTime(&utc, &utcTime) || !SystemTimeToTzSpecificLocalTime(nullptr, &utcTime, &time))
+        {
+            return {};
+        }
+        GetLocalTime(&now);
+        const auto dayOf = [](SYSTEMTIME const& value) {
+            const SYSTEMTIME midnight{ value.wYear, value.wMonth, 0, value.wDay };
+            FILETIME day{};
+            SystemTimeToFileTime(&midnight, &day);
+            return static_cast<long long>(((static_cast<ULONGLONG>(day.dwHighDateTime) << 32) | day.dwLowDateTime) / 864'000'000'000ULL);
+        };
+        const long long daysAgo = dayOf(now) - dayOf(time);
+        std::wstring text;
+        if (daysAgo == 0 || daysAgo == 1)
+        {
+            text = daysAgo == 0 ? xpx::Tr(L"today", L"oggi") : xpx::Tr(L"yesterday", L"ieri");
+        }
+        else
+        {
+            // Il mese nella lingua dell'app; l'ora (sotto) nel formato scelto in Windows.
+            wchar_t date[64]{};
+            GetDateFormatEx(xpx::Tr(L"en-US", L"it-IT"), 0, &time, time.wYear == now.wYear ? L"d MMM" : L"d MMM yyyy", date, ARRAYSIZE(date), nullptr);
+            text = date;
+        }
+        wchar_t clock[64]{};
+        GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &time, nullptr, clock, ARRAYSIZE(clock));
+        return text + L" " + clock;
+    }
+
+    // Riga dell'elenco: "16 schede: Progetti, Download, Foto…" e, nella colonna di destra, quando è stata chiusa.
+    std::wstring ClosedWindowText(xpx::Worker::ClosedWindow const& window)
+    {
+        constexpr size_t kMaxName = 32;
+        constexpr size_t kMaxNames = 60;
+        std::wstring names;
+        size_t shown = 0;
+        for (std::wstring name : window.names)
+        {
+            if (name.size() > kMaxName)
+            {
+                name.resize(IS_HIGH_SURROGATE(name[kMaxName - 2]) ? kMaxName - 2 : kMaxName - 1);
+                name += L'\x2026';
+            }
+            if (shown && names.size() + 2 + name.size() > kMaxNames)
+            {
+                break;
+            }
+            names += (shown ? L", " : L"") + name;
+            ++shown;
+        }
+        if (shown < window.tabs && !names.ends_with(L'\x2026')) // (un nome accorciato finisce già così)
+        {
+            names += L'\x2026';
+        }
+        std::wstring text = CountTabs(window.tabs) + L": ";
+        for (const wchar_t c : names)
+        {
+            text.append(c == L'&' ? 2 : 1, c); // (in un menu una & sola sottolinea la lettera dopo)
+        }
+        const std::wstring when = When(window.closedAt);
+        return when.empty() ? text : text + L"\t" + when;
     }
 
     void ShowTrayMenu(HWND hwnd, POINT anchor)
@@ -213,6 +292,15 @@ namespace
                     xpx::Tr(L"Reopen your folders when File Explorer opens", L"Riapri le cartelle all'apertura di Esplora file"));
         AppendMenuW(menu, MF_STRING | (status.liveWindows == 0 && status.savedWindows > 0 ? 0 : MF_GRAYED), IdRestoreNow,
                     xpx::Tr(L"Reopen the last session now", L"Riapri ora l'ultima sessione"));
+        // Come "Chiuse di recente" nella cronologia di Chrome: un clic riapre quella finestra. (DestroyMenu elimina anche lui.)
+        g_closedMenu = g_worker.ClosedWindows();
+        HMENU closed = CreatePopupMenu();
+        for (size_t i = 0; i < g_closedMenu.size(); ++i)
+        {
+            AppendMenuW(closed, MF_STRING, kClosedWindowFirst + i, ClosedWindowText(g_closedMenu[i]).c_str());
+        }
+        AppendMenuW(menu, MF_POPUP | (g_closedMenu.empty() ? MF_GRAYED : 0), reinterpret_cast<UINT_PTR>(closed),
+                    xpx::Tr(L"Recently closed windows", L"Finestre chiuse di recente"));
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING | (settings.backToTop ? MF_CHECKED : 0), IdBackToTop, xpx::Tr(L"Back-to-top button in the file view", L"Pulsante «Torna su» nella vista dei file"));
         AppendMenuW(menu, MF_STRING | (settings.reopenTab ? MF_CHECKED : 0), IdReopenTab, xpx::Tr(L"Reopen closed tabs with Ctrl+Shift+T", L"Riapri la scheda chiusa con Ctrl+Maiusc+T"));
@@ -326,6 +414,10 @@ namespace
             DestroyWindow(hwnd);
             break;
         default:
+            if (id >= kClosedWindowFirst && id - kClosedWindowFirst < g_closedMenu.size())
+            {
+                g_worker.RequestReopenWindow(g_closedMenu[id - kClosedWindowFirst].id);
+            }
             break;
         }
     }

@@ -541,3 +541,78 @@ function Stop-Tray {
     & $XpxExe --exit --keep-mods
     Wait-Until { -not (Get-Process VTabsExplorer -ErrorAction SilentlyContinue) } 8000 | Out-Null
 }
+
+function Rect([int64]$Hwnd) { $p = Get-Placement $Hwnd; '{0},{1},{2},{3}' -f $p.rcNormal.Left, $p.rcNormal.Top, $p.rcNormal.Right, $p.rcNormal.Bottom }
+# Esegue un'azione che apre finestre di Esplora file osservando come compaiono (con il segnale che in
+# modalità prova permette di velarle) e aspetta la condizione finale
+function Watch-Appearance([scriptblock]$Action, [scriptblock]$Until, [int]$TimeoutMs = 30000) {
+    [IO.File]::WriteAllText($XpxDevArm, 'prova')
+    $watch = New-Object XpxAppearance
+    $watch.Start()
+    try {
+        $value = & $Action
+        $ok = Wait-Until $Until $TimeoutMs
+        Start-Sleep -Milliseconds 800
+    }
+    finally {
+        $appearance = $watch.Stop()
+        Remove-Item -LiteralPath $XpxDevArm -ErrorAction SilentlyContinue
+    }
+    [pscustomobject]@{ Value = $value; Done = $ok; Appearance = $appearance }
+}
+# Finestre nuove comparse già complete: velate finché mancavano schede (visibili incomplete al massimo
+# per un istante: una finestra che Esplora file teneva pronta si vela solo quando compare)
+function Test-AppearedComplete($Appearance) {
+    $windows = @($Appearance | Where-Object { $_.FinalTabs -gt 0 })
+    $windows.Count -gt 0 -and @($windows | Where-Object { -not $_.Veiled -or $_.VisibleIncompleteMs -gt 100 -or $_.FirstVisibleTabs -lt 1 }).Count -eq 0
+}
+function Format-Appearance($Appearance) {
+    (@($Appearance) | Where-Object { $_.FinalTabs -gt 0 } | ForEach-Object {
+            '{0} schede, {1}, visibile incompleta {2} ms' -f $_.FinalTabs,
+            $(if ($_.Veiled) { 'velata per {0:N1} s' -f (($_.VeiledUntilMs - $_.FirstSeenMs) / 1000) } else { 'mai velata' }), $_.VisibleIncompleteMs
+        }) -join '; '
+}
+# Righe del registro della tray, per guardare solo quelle scritte da un certo punto in poi
+$XpxLogPath = Join-Path $XpxData 'logs\vtabsexplorer.log'
+function Get-XpxLogCount { if (Test-Path $XpxLogPath) { @(Get-Content $XpxLogPath -Encoding UTF8).Count } else { 0 } }
+function Get-XpxLogSince([int]$From) { if (Test-Path $XpxLogPath) { @(Get-Content $XpxLogPath -Encoding UTF8 | Select-Object -Skip $From) } }
+# Tray riavviata in modalità prova; $Prepare gira a tray ferma. Restituisce da dove comincia il suo registro.
+function Restart-DevTray([scriptblock]$Prepare = {}) {
+    Stop-Tray
+    # (una tray impegnata in un ripristino esce solo quando ha finito)
+    if (-not (Wait-Until { -not (Get-Process VTabsExplorer -ErrorAction SilentlyContinue) } 60000)) { throw 'la tray non si è chiusa' }
+    & $Prepare
+    $from = Get-XpxLogCount
+    Start-Tray
+    if (-not (Wait-Until { (Get-XpxLogSince $from) -match 'Modalità prova' } 8000)) { throw 'la tray non è partita in modalità prova' }
+    $from
+}
+# Pila di Ctrl+Maiusc+T della modalità prova
+$XpxDevClosed = Join-Path $XpxData 'closed-dev.txt'
+# Scrive un file di sessione, o di pila se ci sono i $Kinds ("whole", "tabs at 1"...; $Closed: quando sono state chiuse, secondi dal
+# 1970). Le finestre sono come "A,*B,C": cartelle della prova ("." = quella iniziale), virtuali ("::{...}") o percorsi completi;
+# asterisco = scheda attiva.
+function Write-SavedWindows([string]$File, [string[]]$Windows, [string[]]$Kinds, [long[]]$Closed) {
+    $lines = @($(if ($Kinds) { 'VTabsExplorer-closed 1' } else { 'VTabsExplorer-session 1' }))
+    for ($i = 0; $i -lt $Windows.Count; $i++) {
+        $names = $Windows[$i] -split ','
+        $lines += $(if ($Kinds) { "window $($Kinds[$i])" } else { 'window' })
+        if ($Closed -and $Closed[$i]) { $lines += "closed $($Closed[$i])" }
+        $lines += 'active ' + [Math]::Max(0, [array]::IndexOf(@($names | ForEach-Object { $_.StartsWith('*') }), $true))
+        foreach ($entry in $names) {
+            $name = $entry.TrimStart('*')
+            $lines += 'tab ' + $(if ($name -like '::*' -or [IO.Path]::IsPathRooted($name)) { $name } elseif ($name -eq '.') { $XpxTestRoot } else { Join-Path $XpxTestRoot $name })
+        }
+    }
+    [IO.File]::WriteAllText($File, (($lines -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false))
+}
+# La pila di prova, dalla voce più vecchia: "finestra[A,B] schede[C]"
+function Format-ClosedStack {
+    if (-not (Test-Path $XpxDevClosed)) { return '' }
+    $out = @(); $kind = ''; $tabs = @()
+    foreach ($line in @(Get-Content $XpxDevClosed -Encoding UTF8) + 'window') {
+        if ($line -like 'window*') { if ($tabs.Count) { $out += "$kind[$($tabs -join ',')]" }; $kind = if ($line -like '*whole*') { 'finestra' } else { 'schede' }; $tabs = @() }
+        elseif ($line -like 'tab *') { $tabs += (Short $line.Substring(4)) }
+    }
+    $out -join ' '
+}

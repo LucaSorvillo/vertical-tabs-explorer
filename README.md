@@ -11,7 +11,7 @@
 VTabsExplorer is a small tray app for File Explorer. Some features work entirely from the outside:
 
 - it remembers your windows and tabs and reopens them;
-- <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> reopens closed tabs;
+- <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> reopens closed tabs, and the tray menu lists the windows you closed;
 - folders opened by other apps go into a tab;
 - a "back to top" button appears in long folders.
 
@@ -119,11 +119,27 @@ now** in the tray menu brings everything back on request.
 ![Closing a tab and reopening it](docs/assets/explorer-reopen.gif)
 
 Like in a browser: the closed tab comes back **in its place**, with its color, and becomes the active tab
-(with the vertical tabs on; otherwise it comes back at the end of the tab list). If you closed a whole window, the whole window comes back, with all its tabs. Press again to go further back, up to 25
-entries. The history survives restarting File Explorer, the app or the PC.
+(with the vertical tabs on; otherwise it comes back at the end of the tab list). If you closed a whole window,
+the whole window comes back, with all its tabs. Press again to go further back, through the last 25 tabs and the
+last 15 windows. The history survives restarting File Explorer, the app or the PC.
 
 The shortcut is taken only while a File Explorer window is active, so other apps (your browser, for example)
 keep it.
+
+### Pick a closed window from a list
+
+![The list of recently closed windows in the tray menu](docs/assets/explorer-closed-windows.png)
+
+**Recently closed windows** in the tray menu lists the last 15 windows you closed, the latest first, like
+the history menu of Chrome. Each line says how many tabs the window had, the names of its folders (the active
+tab's first) and when you closed it. One click reopens the whole window: tabs, active tab, colors, position and
+size.
+
+- The windows already open stay as they are. With File Explorer closed, only the window you picked opens, and
+  the others stay in the list.
+- After a restart of the PC, the windows of the last session are in the list too, until File Explorer brings
+  them back.
+- A window that only showed File Explorer's start folder isn't listed: there is nothing to reopen.
 
 ### Folders opened by other apps go into a tab
 
@@ -176,6 +192,7 @@ Everything is in the tray menu (right-click the icon):
 | --- | --- |
 | Reopen your folders when File Explorer opens | on |
 | Reopen the last session now | (when no window is open) |
+| Recently closed windows | (when there are any) |
 | Back-to-top button in the file view | on |
 | Reopen closed tabs with Ctrl+Shift+T | on |
 | Folders opened by other apps go into a tab (like Chrome) | on |
@@ -206,8 +223,8 @@ taskbar and the desktop. So:
   for example), it waits and tries again. Turning a feature off only restores File Explorer's normal interface.
   An update takes effect at once too: the setup closes the app, the old module leaves, the new one comes in.
 
-Session restore, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>, folders in tabs and the back-to-top button don't
-load anything into File Explorer.
+Session restore, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>, the list of closed windows, folders in tabs and the
+back-to-top button don't load anything into File Explorer.
 
 ## Privacy
 
@@ -217,7 +234,7 @@ load anything into File Explorer.
 - Everything stays in `%LOCALAPPDATA%\VTabsExplorer`:
   - `settings.ini`: the tray menu options, the column width and state.
   - `session.txt`: the open windows (folders of their tabs, positions, tab colors).
-  - `closed.txt`: the last 25 closed tabs or windows (folder paths).
+  - `closed.txt`: the last 25 closed tabs and the last 15 closed windows (folder paths, and when they were closed).
   - `navbar-groups.json`: the groups of the folders bar.
   - `colors\`: tab colors exchanged between the tray app and the module.
   - `logs\`: diagnostic logs. They contain folder paths: have a look before sharing them in an issue.

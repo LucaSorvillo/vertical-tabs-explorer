@@ -53,7 +53,9 @@ namespace xpx
         constexpr ULONGLONG kVeiledReadyMs = 3000; // attesa massima per leggere la scheda di una finestra velata
         constexpr size_t kMaxWindows = 16;        // limiti di sicurezza per il ripristino
         constexpr size_t kMaxTabs = 40;
-        constexpr size_t kMaxReopen = 25;         // schede e finestre chiuse ricordate per Ctrl+Maiusc+T
+        constexpr size_t kMaxReopenTabs = 25;     // schede chiuse ricordate per Ctrl+Maiusc+T
+        constexpr size_t kMaxReopenWindows = 15;  // finestre chiuse ricordate (anche nell'elenco del menu della tray)
+        constexpr size_t kMaxListedNames = 6;     // nomi di cartelle per finestra, in quell'elenco
         constexpr int kMaxPendingReopen = 10;     // pressioni in coda servite al massimo (il resto si scarta)
 
         // Finestra di Esplora file ancora esistente (un HWND può essere riciclato da un'altra finestra).
@@ -81,6 +83,13 @@ namespace xpx
                 ++count;
             }
             return count;
+        }
+
+        long long UnixNow()
+        {
+            FILETIME now{};
+            GetSystemTimeAsFileTime(&now);
+            return static_cast<long long>(((static_cast<ULONGLONG>(now.dwHighDateTime) << 32) | now.dwLowDateTime) / 10'000'000ULL - 11'644'473'600ULL);
         }
 
         // Solo ciò che si salva (niente HWND, titoli).
@@ -367,6 +376,21 @@ namespace xpx
         Wake();
     }
 
+    std::vector<Worker::ClosedWindow> Worker::ClosedWindows() const
+    {
+        std::scoped_lock lock(m_statusLock);
+        return m_closedWindows;
+    }
+
+    void Worker::RequestReopenWindow(ULONGLONG id)
+    {
+        {
+            std::scoped_lock lock(m_statusLock);
+            m_chosenWindows.push_back(id);
+        }
+        Wake();
+    }
+
     void Worker::SetEnding(bool ending)
     {
         m_ending = ending;
@@ -518,6 +542,15 @@ namespace xpx
                 {
                     RestoreAll();
                 }
+                std::vector<ULONGLONG> chosen; // finestre scelte dal menu della tray
+                {
+                    std::scoped_lock lock(m_statusLock);
+                    chosen.swap(m_chosenWindows);
+                }
+                for (const ULONGLONG id : chosen)
+                {
+                    ReopenChosen(id);
+                }
                 // Una pressione per volta, finché ce ne sono: se non c'è più niente da riaprire le
                 // altre si lasciano cadere.
                 for (int pending = m_reopenRequests.exchange(0); pending > 0; --pending)
@@ -532,7 +565,11 @@ namespace xpx
                     const Session unsaved = m_session; // l'ultimo salvataggio non è riuscito: si riprova
                     UpdateSession(unsaved);
                 }
-                SaveReopenStack(); // pila di Ctrl+Maiusc+T cambiata (chiusure, riaperture, ripristini): su disco
+                if (m_reopenDirty)
+                {
+                    PublishClosed(); // pila di Ctrl+Maiusc+T cambiata (chiusure, riaperture, ripristini): nel menu della tray
+                }
+                SaveReopenStack(); // e su disco
             }
             catch (...)
             {
@@ -768,24 +805,22 @@ namespace xpx
             cleaned = DropControlPanel(kept) > 0 || cleaned;
             if (!kept.empty())
             {
-                m_reopenStack.push_back(ClosedItem{ entry.wholeWindow, nullptr, std::move(kept.front()), entry.index });
+                AddToReopenStack(ClosedItem{ entry.wholeWindow, nullptr, std::move(kept.front()), entry.index, entry.closedAt });
             }
-        }
-        if (m_reopenStack.size() > kMaxReopen)
-        {
-            m_reopenStack.erase(m_reopenStack.begin(), m_reopenStack.end() - static_cast<std::ptrdiff_t>(kMaxReopen));
         }
         m_reopenDirty = cleaned;
         m_recordedTabs.clear();
         // Le finestre già aperte sono "vecchie" (mai un ripristino su di loro) e sono la sessione attuale; se quella salvata
         // era un'altra, KeepSavedSession non la lascia andare persa.
         m_live.clear();
+        bool unread = false; // c'è una finestra di cui non si leggono ancora le schede: può essere una di quelle salvate
         for (auto& window : m_explorer->Snapshot())
         {
             if (beforeShell && window.tabs.empty())
             {
                 continue; // aperta da un attimo, non ancora leggibile: al prossimo controllo conta come appena aperta
             }
+            unread = unread || window.tabs.empty();
             m_seen[window.hwnd] = m_modeTick;
             if (!window.tabs.empty() && Accepts(window))
             {
@@ -802,6 +837,16 @@ namespace xpx
                 UpdateSession(FromLive(m_live));
             }
         }
+        else if (!unread)
+        {
+            // Le finestre dell'ultima sessione stanno nella pila anche se allora non si è fatto in tempo a scriverle (es.
+            // spegnendo il PC): si possono scegliere dal menu della tray. Quando la sessione torna ne escono (ForgetRestored).
+            if (const size_t kept = KeepClosed(NotOpen()))
+            {
+                Log(L"Ultima sessione: %zu finestre aggiunte a quelle chiuse di recente.", kept);
+            }
+        }
+        PublishClosed();
         Publish();
     }
 
@@ -867,21 +912,26 @@ namespace xpx
             ApplyTabColors(m_live);
             return;
         }
-        size_t kept = 0;
-        for (auto& window : missing)
-        {
-            // Chiusa con la tray in funzione, è già nella pila.
-            if (std::none_of(m_reopenStack.begin(), m_reopenStack.end(),
-                             [&window](ClosedItem const& item) { return item.wholeWindow && SameTabs(item.window, window); }))
-            {
-                PushClosed(ClosedItem{ true, nullptr, std::move(window) });
-                ++kept;
-            }
-        }
-        if (kept)
+        if (const size_t kept = KeepClosed(std::move(missing)))
         {
             Log(L"Le finestre aperte non sono quelle della sessione salvata: %zu da riaprire con Ctrl+Maiusc+T.", kept);
         }
+    }
+
+    size_t Worker::KeepClosed(std::vector<Window> windows)
+    {
+        size_t kept = 0;
+        for (auto window = windows.rbegin(); window != windows.rend(); ++window) // (la più recente per ultima, cioè in cima)
+        {
+            // Chiusa con la tray in funzione, è già nella pila.
+            if (std::none_of(m_reopenStack.begin(), m_reopenStack.end(),
+                             [&window](ClosedItem const& item) { return item.wholeWindow && SameTabs(item.window, *window); }))
+            {
+                PushClosed(ClosedItem{ true, nullptr, std::move(*window) }); // (quando è stata chiusa non si sa)
+                ++kept;
+            }
+        }
+        return kept;
     }
 
     void Worker::UpdateSession(Session const& session)
@@ -1032,7 +1082,7 @@ namespace xpx
                 }
             }
             // Ctrl+Maiusc+T riapre la finestra intera, non le sue schede una per una.
-            PushClosed(ClosedItem{ true, nullptr, *it });
+            PushClosed(ClosedItem{ true, nullptr, *it, -1, UnixNow() });
             m_closed.push_back(Closed{ std::move(*it), destroyed && destroyed <= now ? destroyed : now, seen != m_seen.end() ? seen->second : 0 });
             it = m_live.erase(it);
         }
@@ -1093,7 +1143,7 @@ namespace xpx
         {
             Window one;
             one.tabs.push_back(std::move(entry.tab));
-            PushClosed(ClosedItem{ false, entry.window, std::move(one), entry.index });
+            PushClosed(ClosedItem{ false, entry.window, std::move(one), entry.index, UnixNow() });
         }
 
         // Stato attuale, nell'ordine Z: le finestre note si aggiornano (se non se ne leggono le schede
@@ -1176,16 +1226,70 @@ namespace xpx
         }
         const bool wholeWindow = item.wholeWindow;
         const size_t tabs = item.window.tabs.size();
-        m_reopenStack.push_back(std::move(item));
-        if (m_reopenStack.size() > kMaxReopen)
-        {
-            m_reopenStack.erase(m_reopenStack.begin());
-        }
+        AddToReopenStack(std::move(item));
         m_reopenDirty = true;
         const std::wstring what = wholeWindow ? L"una finestra di " + std::to_wstring(tabs) + L" schede"
                                   : tabs == 1 ? std::wstring(L"una scheda")
                                               : std::to_wstring(tabs) + L" schede";
         XPX_VLOG(L"Riapri scheda: ricordata %s (%zu in memoria).", what.c_str(), m_reopenStack.size());
+    }
+
+    void Worker::AddToReopenStack(ClosedItem item)
+    {
+        const bool wholeWindow = item.wholeWindow;
+        item.id = ++m_lastClosedId;
+        if (wholeWindow)
+        {
+            // La stessa finestra chiusa un'altra volta: resta solo questa voce, non due uguali.
+            std::erase_if(m_reopenStack, [&item](ClosedItem const& old) { return old.wholeWindow && SameTabs(old.window, item.window); });
+            item.names = NamesOf(item.window);
+        }
+        m_reopenStack.push_back(std::move(item));
+        const auto sameKind = [wholeWindow](ClosedItem const& other) { return other.wholeWindow == wholeWindow; };
+        const auto count = static_cast<size_t>(std::count_if(m_reopenStack.begin(), m_reopenStack.end(), sameKind));
+        if (count > (wholeWindow ? kMaxReopenWindows : kMaxReopenTabs))
+        {
+            m_reopenStack.erase(std::find_if(m_reopenStack.begin(), m_reopenStack.end(), sameKind)); // la più vecchia
+        }
+    }
+
+    std::vector<std::wstring> Worker::NamesOf(Window const& window) const
+    {
+        std::vector<std::wstring> names;
+        const auto add = [&](Tab const& tab) {
+            if (names.size() < kMaxListedNames && !IsStart(tab.path)) // (la cartella iniziale non dice quale finestra era)
+            {
+                names.push_back(Explorer::NameOf(tab));
+            }
+        };
+        const size_t active = static_cast<size_t>(std::max(0, window.active));
+        if (active < window.tabs.size())
+        {
+            add(window.tabs[active]);
+        }
+        for (size_t i = 0; i < window.tabs.size(); ++i)
+        {
+            if (i != active)
+            {
+                add(window.tabs[i]);
+            }
+        }
+        return names;
+    }
+
+    void Worker::PublishClosed()
+    {
+        std::vector<ClosedWindow> list;
+        for (auto item = m_reopenStack.rbegin(); item != m_reopenStack.rend(); ++item)
+        {
+            if (item->wholeWindow && !item->names.empty())
+            {
+                list.push_back(ClosedWindow{ item->id, item->window.tabs.size(), item->names, item->closedAt });
+            }
+        }
+        XPX_VLOG(L"Finestre chiuse di recente: %zu nell'elenco.", list.size());
+        std::scoped_lock lock(m_statusLock);
+        m_closedWindows = std::move(list);
     }
 
     void Worker::KeepUnreopened(HWND window, Window const& saved, std::vector<Tab> const& missing)
@@ -1194,7 +1298,7 @@ namespace xpx
         {
             return;
         }
-        ClosedItem item;
+        ClosedItem item; // (senza ora: quando è stata chiusa davvero non si sa)
         if (window)
         {
             // Le schede mancanti, insieme: un Ctrl+Maiusc+T le riapre tutte nella loro finestra.
@@ -1277,7 +1381,7 @@ namespace xpx
         entries.reserve(m_reopenStack.size());
         for (auto const& item : m_reopenStack)
         {
-            entries.push_back(ClosedEntry{ item.wholeWindow, item.window, item.index });
+            entries.push_back(ClosedEntry{ item.wholeWindow, item.window, item.index, item.closedAt });
         }
         if (SaveClosedStack(ClosedStackPath(!m_root.empty()), entries))
         {
@@ -1288,6 +1392,76 @@ namespace xpx
         {
             m_reopenSaveLogged = true; // si riprova a ogni giro (resta "da scrivere")
             Log(L"Riapri scheda: pila delle schede chiuse non salvata (errore %lu): si riprova.", GetLastError());
+        }
+    }
+
+    Worker::Reopening Worker::ReopenWindow(ClosedItem const& item)
+    {
+        const ULONGLONG start = GetTickCount64();
+        int ignored = 0;
+        if (RestorableTabs(item.window, ignored).empty())
+        {
+            return Reopening::Gone;
+        }
+        Reopened result;
+        {
+            // Velata mentre si costruisce: compare già con tutte le sue schede.
+            VeiledRestore veil(m_veil);
+            result = RestoreWindowWith(*m_explorer, item.window);
+        }
+        const HWND opened = result.window;
+        if (!opened)
+        {
+            return Reopening::Failed;
+        }
+        // Come le finestre che c'erano già all'avvio: non è un'"apertura" da cui far scattare il
+        // ripristino della sessione (anche se le sue schede non si leggessero subito).
+        m_seen[opened] = m_modeTick;
+        m_explorer->Activate(opened);
+        Log(L"Riaperta la finestra chiusa (%zu schede) in %llu ms.", item.window.tabs.size(), GetTickCount64() - start);
+        // Da qui le finestre aperte sono la sessione attuale, come se l'avesse aperta l'utente.
+        m_live = AdoptAll();
+        ApplyTabColors(m_live);
+        if (!m_live.empty())
+        {
+            UpdateSession(FromLive(m_live));
+        }
+        UpdateVeil(Settings::Load());
+        Publish();
+        KeepUnreopened(opened, item.window, result.missing);
+        ReportUnreopened();
+        return Reopening::Done;
+    }
+
+    void Worker::ReopenChosen(ULONGLONG id)
+    {
+        const auto found = std::find_if(m_reopenStack.begin(), m_reopenStack.end(), [id](ClosedItem const& item) { return item.wholeWindow && item.id == id; });
+        if (found == m_reopenStack.end())
+        {
+            Log(L"Finestre chiuse di recente: quella scelta non è più nell'elenco.");
+            return;
+        }
+        const size_t place = static_cast<size_t>(found - m_reopenStack.begin());
+        const ClosedItem item = *found;
+        m_reopenStack.erase(found);
+        m_reopenDirty = true;
+        const Reopening result = ReopenWindow(item);
+        if (result == Reopening::Done)
+        {
+            return;
+        }
+        if (result == Reopening::Failed)
+        {
+            m_reopenStack.insert(m_reopenStack.begin() + static_cast<std::ptrdiff_t>(std::min(place, m_reopenStack.size())), item);
+        }
+        Log(result == Reopening::Gone ? L"Finestre chiuse di recente: le cartelle di quella scelta non esistono più."
+                                      : L"Finestre chiuse di recente: quella scelta non si è riaperta (resta nell'elenco).");
+        if (m_notify && m_root.empty()) // in modalità prova niente fumetti
+        {
+            m_notify(result == Reopening::Gone
+                         ? Tr(L"The folders of that window no longer exist.", L"Le cartelle di quella finestra non esistono più.")
+                         : Tr(L"File Explorer didn't open the window. It's still in the list: try again.",
+                              L"Esplora file non ha aperto la finestra. È ancora nell'elenco: riprova."));
         }
     }
 
@@ -1307,41 +1481,18 @@ namespace xpx
 
             if (item.wholeWindow)
             {
-                int ignored = 0;
-                if (RestorableTabs(item.window, ignored).empty())
+                const Reopening result = ReopenWindow(item);
+                if (result == Reopening::Gone)
                 {
                     continue; // cartelle non più utilizzabili: si prova con la precedente
                 }
-                Reopened result;
+                if (result == Reopening::Failed)
                 {
-                    // Velata mentre si costruisce: compare già con tutte le sue schede.
-                    VeiledRestore veil(m_veil);
-                    result = RestoreWindowWith(*m_explorer, item.window);
-                }
-                const HWND opened = result.window;
-                if (!opened)
-                {
-                    // Niente è stato creato: la scheda chiusa resta in pila, la pressione non si spreca.
+                    // Niente è stato creato: la finestra chiusa resta in pila, la pressione non si spreca.
                     m_reopenStack.push_back(item);
                     Log(L"Riapri scheda: la finestra chiusa non si è riaperta.");
                     return false;
                 }
-                // Come le finestre che c'erano già all'avvio: non è un'"apertura" da cui far scattare il
-                // ripristino della sessione (anche se le sue schede non si leggessero subito).
-                m_seen[opened] = m_modeTick;
-                m_explorer->Activate(opened);
-                Log(L"Riaperta la finestra chiusa (%zu schede) in %llu ms.", item.window.tabs.size(), GetTickCount64() - start);
-                // Da qui le finestre aperte sono la sessione attuale, come se l'avesse aperta l'utente.
-                m_live = AdoptAll();
-                ApplyTabColors(m_live);
-                if (!m_live.empty())
-                {
-                    UpdateSession(FromLive(m_live));
-                }
-                UpdateVeil(settings);
-                Publish();
-                KeepUnreopened(opened, item.window, result.missing);
-                ReportUnreopened();
                 return true;
             }
 
@@ -1381,7 +1532,7 @@ namespace xpx
             if (!missing.empty())
             {
                 // Quelle che non si sono riaperte restano in pila (come prima nella loro finestra).
-                ClosedItem rest{ false, item.from, {} };
+                ClosedItem rest{ false, item.from, {}, -1, item.closedAt };
                 for (const size_t index : missing)
                 {
                     rest.window.tabs.push_back(item.window.tabs[index]);

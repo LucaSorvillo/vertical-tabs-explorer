@@ -26,7 +26,7 @@ più avanti.
   **posizione e dimensione** di ogni finestra (ingrandita compresa).
 - **Chiudendo l'ultima finestra** ricorda lei e quelle chiuse insieme a lei (a pochi secondi l'una
   dall'altra: "Chiudi tutte le finestre", spegnimento del PC, riavvio di Esplora file). Una finestra
-  chiusa mentre altre restano aperte viene dimenticata, come nel Blocco note.
+  chiusa mentre altre restano aperte esce dalla sessione (resta fra le finestre chiuse di recente, vedi sotto).
 - **Riaprendo Esplora file** (con nessuna finestra aperta):
   - se si apre nella cartella iniziale (Home, Questo PC o quella scelta in "Apri Esplora file in"), la
     finestra diventa la prima della sessione e le altre finestre si riaprono nella loro posizione;
@@ -58,9 +58,9 @@ più avanti.
   al suo posto, attiva e con il suo colore (dalla 1.2.0: Esplora file sa solo aggiungerla in fondo, la tray scrive
   nel file dei colori `move=da,a` e la mod la riporta dov'era con lo stesso spostamento del riordino; senza le
   schede verticali resta in fondo) e premendo di nuovo si va a
-  ritroso, fino a 25 schede. Se è stata chiusa un'intera finestra torna la finestra, con tutte le sue
-  schede, la scheda attiva e la sua posizione (velata mentre si costruisce: compare già completa). Una
-  scheda la cui finestra non c'è più si riapre in quella in uso. Come in Chrome **la pila resta**: si chiude
+  ritroso, fra le ultime 25 schede e le ultime 15 finestre. Se è stata chiusa un'intera finestra torna la
+  finestra, con tutte le sue schede, la scheda attiva e la sua posizione (velata mentre si costruisce: compare già
+  completa). Una scheda la cui finestra non c'è più si riapre in quella in uso. Come in Chrome **la pila resta**: si chiude
   una scheda, si chiude la finestra, si riapre Esplora file (torna la sessione) e Ctrl+Maiusc+T riporta la
   scheda; vale anche dopo aver riavviato la tray o il PC. Si ricordano solo i percorsi delle cartelle, come
   nella sessione salvata, in `%LOCALAPPDATA%\VTabsExplorer\closed.txt` (`closed-dev.txt` in modalità prova).
@@ -70,6 +70,16 @@ più avanti.
   La combinazione viene chiesta a Windows **solo mentre è attiva una finestra di Esplora file** e
   restituita appena si passa ad altro, così resta disponibile dove la usano gli altri programmi (nei
   browser, per esempio); della tastiera non si legge nient'altro.
+
+- **Finestre chiuse di recente** (dalla 1.7.0): un sottomenu della tray elenca le finestre chiuse, la più recente in alto,
+  e un clic riapre quella scelta con tutte le sue schede. L'idea è la cronologia di Chrome, con una scelta diversa
+  dell'utente: lì una finestra è a sua volta un sottomenu ("Ripristina finestra" e le singole schede), qui basta un clic.
+  - Ogni riga: numero di schede, nomi delle cartelle (prima quella della scheda attiva, poi le altre in ordine), ora di
+    chiusura ("oggi 14:42", "ieri 18:03", "23 dic 10:15").
+  - Le altre finestre aperte non cambiano. Con Esplora file chiuso si apre solo la finestra scelta: la sessione non torna.
+  - Una finestra riaperta, anche con Ctrl+Maiusc+T o con il ripristino, esce dall'elenco: non è più chiusa.
+  - Se le sue cartelle non esistono più non si apre niente, un fumetto lo dice e la riga se ne va.
+  - Funziona anche con Ctrl+Maiusc+T spento. Una finestra con la sola cartella iniziale non compare.
 
 - **Cartelle aperte da altri programmi in una scheda** (voce "Cartelle aperte da altri programmi in una
   scheda (come Chrome)" nel menu della tray, attiva in partenza), come Chrome con i link e il Blocco note
@@ -203,7 +213,8 @@ più avanti.
   - Aggiornamenti: aggiungendo o togliendo una cartella da Accesso rapido la barra si aggiorna da sé.
 
 Menu della tray: stato della sessione salvata, "Riapri le cartelle all'apertura di Esplora file"
-(on/off), "Riapri ora l'ultima sessione" (quando non ci sono finestre aperte), pulsante "Torna su"
+(on/off), "Riapri ora l'ultima sessione" (quando non ci sono finestre aperte), "Finestre chiuse di recente"
+(sottomenu, grigio se non ce ne sono), pulsante "Torna su"
 nella vista dei file (on/off), "Riapri la scheda chiusa con Ctrl+Maiusc+T" (on/off), "Schede verticali
 (colonna a sinistra)" (on/off, spenta all'inizio; se sono state sospese per sicurezza, vedi sotto, una
 riga lo dice e il clic le riattiva), "Riquadro di spostamento in alto (barra delle cartelle)" (on/off),
@@ -314,6 +325,22 @@ log compaiono solo i conteggi (finestre, schede), mai i percorsi delle cartelle 
   finestra di provenienza di una scheda non si salva, perché dopo un riavvio la scheda torna in quella in uso.
   Con l'opzione spenta la pila continua a raccogliere, come prima: le schede che un ripristino non riesce a
   riaprire ci finiscono apposta, e il fumetto dice di accendere l'opzione per recuperarle.
+- **Elenco delle finestre chiuse** (`Worker::ClosedWindows`, `ReopenChosen`; menu in `main.cpp`, dalla 1.7.0): sono le
+  finestre intere della stessa pila, non una seconda memoria.
+  - **Limiti separati**, 25 schede e 15 finestre (`AddToReopenStack`). Con il limite unico di 25 voci le schede, che si
+    chiudono molto più spesso, mandavano via le finestre: in una pila vera di 23 voci erano rimaste 2 finestre. L'ordine di
+    Ctrl+Maiusc+T resta quello di chiusura. Una finestra richiusa con le stesse schede prende il posto della voce vecchia.
+  - **Il menu non aspetta**: i nomi si preparano quando la finestra si chiude (`Explorer::NameOf`: quello che mostra Esplora
+    file; per rete e unità che non rispondono l'ultima parte del percorso, senza toccarle), e il thread di lavoro
+    pubblica l'elenco come fa con lo stato.
+  - **Un numero per ogni voce**, non la posizione: il menu resta aperto quanto si vuole, e intanto la pila può cambiare. Se la
+    finestra scelta non è più chiusa non succede niente (es. due clic di fila mentre si sta ancora aprendo).
+  - **Ora di chiusura**: riga `closed <secondi dal 1970>` in `closed.txt`. Le righe sconosciute si sono sempre saltate, quindi
+    la 1.6.1 legge i file nuovi (provato); i file vecchi danno righe senza ora.
+  - **Ultima sessione** (`SwitchMode`, senza finestre aperte): spegnendo il PC l'app può non fare in tempo a mettere le finestre
+    nella pila, ma nella sessione ci sono. Alla partenza entrano nell'elenco quelle che mancano (`KeepClosed`), senza ora
+    perché non si sa. Quando la sessione torna ne escono (`ForgetRestored`).
+  - Comandi del menu da 1000 in su (`kClosedWindowFirst`): i numeri delle voci fisse li usano i test.
 - **Sorveglianza** (`Worker.cpp`): ogni mezzo secondo un controllo locale che costa microsecondi
   (finestre `CabinetWClass` e `ShellTabWindowClass` con i loro titoli, nell'ordine Z); solo se cambia
   qualcosa si rileggono le schede con le chiamate a Esplora file. In più posizioni delle finestre (lettura
@@ -886,6 +913,16 @@ Controlla la sessione con il Pannello aperto prima della tray, da solo, insieme 
 visibile subito; le cartelle in una scheda; una scheda mandata sul Pannello; la mod che non entra nel suo processo; i file
 delle versioni precedenti; e le finestre già aperte all'avvio della tray, con la sessione di prima e di dopo il riavvio
 (data del file cambiata dalla prova: il PC non si riavvia).
+
+`tools\test\Test-ClosedWindows.ps1` prova l'elenco delle finestre chiuse con il **menu vero** della tray (`-Only 1,2`: solo
+alcune sezioni): lo apre con lo stesso messaggio dell'icona, ne legge le righe da fuori (`MN_GETHMENU`, `GetMenuString`:
+i menu si leggono anche da un altro processo) e sceglie con `MN_SELECTITEM`, freccia destra e Invio mandati al menu, senza
+input reale. Prima controlla che ci sia la voce "Esci dalla modalità prova": fuori dalla modalità prova l'elenco
+contiene i nomi delle cartelle dell'utente, e la prova non lo legge. **43 su 43** (2026-12-28; suite principale 67 su 67,
+`Test-OpenInTabs.ps1` 19 su 19, `Test-ControlPanel.ps1` 29 su 29). Due cose imparate: un menu della tray si chiude da
+solo appena un'altra finestra passa in primo piano, quindi "l'elenco cambia a menu aperto" si prova chiudendo una
+finestra, non aprendone; e la sessione salvata di una finestra chiusa è uguale a quella della finestra riaperta, quindi per
+sapere se è tornata si guarda la finestra, non il file.
 
 `tools\test\Test-OpenInTabs.ps1` prova le cartelle aperte da altri programmi, in modalità prova e con
 `dev-merge.txt` nella cartella dei dati: senza, in modalità prova la funzione è spenta (le altre prove aprono

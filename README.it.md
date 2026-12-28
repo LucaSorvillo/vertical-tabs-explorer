@@ -12,7 +12,7 @@ dei segnalibri di Chrome (con i gruppi), il ripristino delle finestre, i colori 
 VTabsExplorer è una piccola app nella tray per Esplora file. Alcune funzioni lavorano del tutto dall'esterno:
 
 - ricorda le finestre e le schede e le riapre;
-- <kbd>Ctrl</kbd>+<kbd>Maiusc</kbd>+<kbd>T</kbd> riapre le schede chiuse;
+- <kbd>Ctrl</kbd>+<kbd>Maiusc</kbd>+<kbd>T</kbd> riapre le schede chiuse, e il menu della tray elenca le finestre chiuse;
 - le cartelle aperte da altri programmi arrivano in una scheda;
 - nelle cartelle lunghe compare un pulsante "Torna su".
 
@@ -122,11 +122,27 @@ ora l'ultima sessione** nel menu della tray riporta tutto quando lo si chiede.
 ![Una scheda chiusa e riaperta](docs/assets/explorer-reopen.gif)
 
 Come nel browser: la scheda chiusa torna **al suo posto**, con il suo colore, e diventa quella attiva (con le
-schede verticali accese; altrimenti torna in fondo all'elenco delle schede). Se si è chiusa un'intera finestra, torna tutta la finestra, con tutte le sue schede. Premendo di nuovo si va a ritroso, fino a
-25 voci. La cronologia resta anche riavviando Esplora file, l'app o il PC.
+schede verticali accese; altrimenti torna in fondo all'elenco delle schede). Se si è chiusa un'intera finestra,
+torna tutta la finestra, con tutte le sue schede. Premendo di nuovo si va a ritroso, fra le ultime 25 schede e le
+ultime 15 finestre. La cronologia resta anche riavviando Esplora file, l'app o il PC.
 
 La scorciatoia si prende solo mentre è attiva una finestra di Esplora file, quindi resta libera per gli altri
 programmi (il browser, per esempio).
+
+### Scegli da un elenco la finestra da riaprire
+
+![L'elenco delle finestre chiuse di recente nel menu della tray](docs/assets/explorer-closed-windows.png)
+
+**Finestre chiuse di recente** nel menu della tray elenca le ultime 15 finestre chiuse, la più recente in alto,
+come il menu della cronologia di Chrome. Ogni riga dice quante schede aveva la finestra, i nomi delle sue
+cartelle (prima quella della scheda attiva) e quando è stata chiusa. Un clic riapre tutta la finestra: schede,
+scheda attiva, colori, posizione e dimensione.
+
+- Le finestre già aperte restano come sono. Con Esplora file chiuso si apre solo la finestra scelta, e le altre
+  restano nell'elenco.
+- Dopo un riavvio del PC, nell'elenco ci sono anche le finestre dell'ultima sessione, finché Esplora file non le
+  riporta.
+- Una finestra con la sola cartella iniziale di Esplora file non compare: non c'è niente da riaprire.
 
 ### Le cartelle aperte da altri programmi arrivano in una scheda
 
@@ -178,6 +194,7 @@ Tutto è nel menu della tray (clic destro sull'icona):
 | --- | --- |
 | Riapri le cartelle all'apertura di Esplora file | attiva |
 | Riapri ora l'ultima sessione | (quando non ci sono finestre aperte) |
+| Finestre chiuse di recente | (quando ce ne sono) |
 | Pulsante «Torna su» nella vista dei file | attiva |
 | Riapri la scheda chiusa con Ctrl+Maiusc+T | attiva |
 | Cartelle aperte da altri programmi in una scheda (come Chrome) | attiva |
@@ -212,8 +229,8 @@ anche la barra delle applicazioni e il desktop. Per questo:
   file. Anche un aggiornamento entra subito in funzione: l'installazione chiude l'app, il modulo vecchio esce,
   quello nuovo entra.
 
-Ripristino della sessione, <kbd>Ctrl</kbd>+<kbd>Maiusc</kbd>+<kbd>T</kbd>, cartelle in una scheda e "Torna su"
-non caricano nulla dentro Esplora file.
+Ripristino della sessione, <kbd>Ctrl</kbd>+<kbd>Maiusc</kbd>+<kbd>T</kbd>, elenco delle finestre chiuse, cartelle in
+una scheda e "Torna su" non caricano nulla dentro Esplora file.
 
 ## Privacy
 
@@ -223,7 +240,8 @@ non caricano nulla dentro Esplora file.
 - Tutto resta in `%LOCALAPPDATA%\VTabsExplorer`:
   - `settings.ini`: le opzioni del menu della tray, larghezza e stato della colonna.
   - `session.txt`: le finestre aperte (cartelle delle schede, posizioni, colori delle schede).
-  - `closed.txt`: le ultime 25 schede o finestre chiuse (percorsi delle cartelle).
+  - `closed.txt`: le ultime 25 schede e le ultime 15 finestre chiuse (percorsi delle cartelle, e quando sono state
+    chiuse).
   - `navbar-groups.json`: i gruppi della barra delle cartelle.
   - `colors\`: i colori delle schede scambiati tra l'app e il modulo.
   - `logs\`: i registri diagnostici. Contengono percorsi di cartelle: controllali prima di allegarli a una

@@ -65,6 +65,9 @@ namespace xpx
         static bool IsStartLocation(std::wstring const& path);
         // Cartella della scheda ancora utilizzabile (le cartelle di file system che non esistono più no).
         static bool IsRestorable(Tab const& tab);
+        // Nome della cartella come lo mostra Esplora file (es. "Download"). Mai vuoto, e non aspetta la rete: di un percorso di
+        // rete, o di una cartella che non c'è più, dà l'ultima parte.
+        static std::wstring NameOf(Tab const& tab);
 
         // Dimentica i collegamenti con Esplora file (dopo un suo riavvio).
         void Reset();

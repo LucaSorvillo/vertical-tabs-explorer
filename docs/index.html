@@ -47,7 +47,7 @@
     <li><a class="tab" href="#vertical-tabs" data-color="blue"><span class="tab-icon"><svg aria-hidden="true"><use href="#folder"/></svg></span><span class="tab-label"><span lang="en">Vertical tabs</span><span lang="it">Schede verticali</span></span></a></li>
     <li><a class="tab" href="#folders-bar" data-color="purple"><span class="tab-icon"><svg aria-hidden="true"><use href="#folder"/></svg></span><span class="tab-label"><span lang="en">Folders bar and groups</span><span lang="it">Barra delle cartelle e gruppi</span></span></a></li>
     <li><a class="tab" href="#session" data-color="green"><span class="tab-icon"><svg aria-hidden="true"><use href="#folder"/></svg></span><span class="tab-label"><span lang="en">Windows that come back</span><span lang="it">Finestre che tornano</span></span></a></li>
-    <li><a class="tab" href="#reopen" data-color="orange"><span class="tab-icon"><svg aria-hidden="true"><use href="#folder"/></svg></span><span class="tab-label"><span lang="en">Reopen closed tabs</span><span lang="it">Riapri le schede chiuse</span></span></a></li>
+    <li><a class="tab" href="#reopen" data-color="orange"><span class="tab-icon"><svg aria-hidden="true"><use href="#folder"/></svg></span><span class="tab-label"><span lang="en">Reopen tabs and windows</span><span lang="it">Riapri schede e finestre</span></span></a></li>
     <li><a class="tab" href="#open-in-tabs" data-color="cyan"><span class="tab-icon"><svg aria-hidden="true"><use href="#folder"/></svg></span><span class="tab-label"><span lang="en">Folders in tabs</span><span lang="it">Cartelle in una scheda</span></span></a></li>
     <li><a class="tab" href="#back-to-top" data-color="yellow"><span class="tab-icon"><svg aria-hidden="true"><use href="#folder"/></svg></span><span class="tab-label"><span lang="en">Back to top</span><span lang="it">Torna su</span></span></a></li>
     <li><a class="tab" href="#install"><span class="tab-icon"><svg aria-hidden="true"><use href="#folder"/></svg></span><span class="tab-label"><span lang="en">Install</span><span lang="it">Installazione</span></span></a></li>
@@ -84,8 +84,8 @@
       </a>
       <a class="button" href="https://github.com/LucaSorvillo/vertical-tabs-explorer"><span lang="en">Source code on GitHub</span><span lang="it">Codice sorgente su GitHub</span></a>
     </div>
-    <p class="muted" lang="en">Free and open source, MIT license. Windows 11 22H2 or later, 64-bit. Version 1.6.1.</p>
-    <p class="muted" lang="it">Gratis e open source, licenza MIT. Windows 11 22H2 o successivo, a 64 bit. Versione 1.6.1.</p>
+    <p class="muted" lang="en">Free and open source, MIT license. Windows 11 22H2 or later, 64-bit. Version 1.7.0.</p>
+    <p class="muted" lang="it">Gratis e open source, licenza MIT. Windows 11 22H2 o successivo, a 64 bit. Versione 1.7.0.</p>
     <figure>
       <img class="shot" src="assets/explorer-hero.png" width="1484" height="892" alt="File Explorer with its tabs in a column on the left and a bar of folders and groups at the top, showing a folder of photos">
     </figure>
@@ -180,14 +180,21 @@
   </section>
 
   <section id="reopen">
-    <h2 data-color="orange"><span lang="en">Reopen closed tabs</span><span lang="it">Riapri le schede chiuse</span></h2>
+    <h2 data-color="orange"><span lang="en">Reopen closed tabs and windows</span><span lang="it">Riapri le schede e le finestre chiuse</span></h2>
     <div class="prose">
-      <p lang="en">Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> to bring back the tab you just closed: it returns in its place, with its color, as the active tab (with the vertical tabs on; otherwise at the end of the list). If you closed a whole window, the whole window comes back with all its tabs. Press again to go further back, up to 25 times, even after a restart.</p>
-      <p lang="it">Premi <kbd>Ctrl</kbd>+<kbd>Maiusc</kbd>+<kbd>T</kbd> per riavere la scheda appena chiusa: torna al suo posto, con il suo colore, come scheda attiva (con le schede verticali accese; altrimenti in fondo all'elenco). Se hai chiuso un'intera finestra, torna tutta la finestra con le sue schede. Premendo di nuovo vai a ritroso, fino a 25 volte, anche dopo un riavvio.</p>
+      <p lang="en">Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> to bring back the tab you just closed: it returns in its place, with its color, as the active tab (with the vertical tabs on; otherwise at the end of the list). If you closed a whole window, the whole window comes back with all its tabs. Press again to go further back, even after a restart.</p>
+      <p lang="it">Premi <kbd>Ctrl</kbd>+<kbd>Maiusc</kbd>+<kbd>T</kbd> per riavere la scheda appena chiusa: torna al suo posto, con il suo colore, come scheda attiva (con le schede verticali accese; altrimenti in fondo all'elenco). Se hai chiuso un'intera finestra, torna tutta la finestra con le sue schede. Premendo di nuovo vai a ritroso, anche dopo un riavvio.</p>
     </div>
     <figure>
       <img class="shot" src="assets/explorer-reopen.gif" width="960" height="575" loading="lazy" decoding="async" alt="Recording: the Travel tab is closed with its close button, then comes back, orange, in its place">
       <figcaption><span lang="en">Travel, closed with × and brought back in its place with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>, color included.</span><span lang="it">Travel, chiusa con × e riportata al suo posto con <kbd>Ctrl</kbd>+<kbd>Maiusc</kbd>+<kbd>T</kbd>, colore compreso.</span></figcaption>
+    </figure>
+    <div class="prose">
+      <p lang="en">To choose what comes back, open <strong>Recently closed windows</strong> in the tray menu. It lists the last 15 windows you closed, the latest first, with their folders and the time. One click reopens the whole window, next to the ones already open. If File Explorer is closed, only the window you picked opens; the others stay in the list.</p>
+      <p lang="it">Per scegliere che cosa torna, apri <strong>Finestre chiuse di recente</strong> nel menu della tray. Elenca le ultime 15 finestre chiuse, la più recente in alto, con le loro cartelle e l'ora. Un clic riapre tutta la finestra, accanto a quelle già aperte. Se Esplora file è chiuso si apre solo la finestra scelta, e le altre restano nell'elenco.</p>
+    </div>
+    <figure>
+      <img class="shot small" src="assets/explorer-closed-windows.png" width="1138" height="436" loading="lazy" decoding="async" alt="The tray menu with the Recently closed windows list open: five windows, each with its number of tabs, the names of its folders and the time it was closed">
     </figure>
   </section>
 
@@ -213,12 +220,12 @@
   <section id="install">
     <h2><span lang="en">Install</span><span lang="it">Installazione</span></h2>
     <ol class="steps" lang="en">
-      <li>Download <code>VTabsExplorer-1.6.1-setup.exe</code> from the <a href="https://github.com/LucaSorvillo/vertical-tabs-explorer/releases/latest">latest release</a>.</li>
+      <li>Download <code>VTabsExplorer-1.7.0-setup.exe</code> from the <a href="https://github.com/LucaSorvillo/vertical-tabs-explorer/releases/latest">latest release</a>.</li>
       <li>Run it. No administrator rights needed: it installs for your user only, in English or Italian. It asks whether to start with Windows and whether to turn on the vertical tabs and the folders bar.</li>
       <li>That's it: the app runs in the notification area, and the open File Explorer windows get the new tabs right away.</li>
     </ol>
     <ol class="steps" lang="it">
-      <li>Scarica <code>VTabsExplorer-1.6.1-setup.exe</code> dall'<a href="https://github.com/LucaSorvillo/vertical-tabs-explorer/releases/latest">ultima release</a>.</li>
+      <li>Scarica <code>VTabsExplorer-1.7.0-setup.exe</code> dall'<a href="https://github.com/LucaSorvillo/vertical-tabs-explorer/releases/latest">ultima release</a>.</li>
       <li>Avvialo. Non servono diritti di amministratore: si installa solo per il tuo utente, in italiano o in inglese. Chiede se avviarsi con Windows e se attivare le schede verticali e la barra delle cartelle.</li>
       <li>Fatto: l'app resta nell'area di notifica, e le finestre di Esplora file aperte prendono subito le nuove schede.</li>
     </ol>
@@ -244,7 +251,7 @@
       <p lang="it">Clic destro sull'icona nell'area di notifica. Con Windows in italiano le voci sono queste; nell'immagine, Windows è in inglese.</p>
     </div>
     <figure>
-      <img class="shot small" src="assets/explorer-tray-menu.png" width="494" height="362" loading="lazy" decoding="async" alt="The tray menu of the app, with the options listed below">
+      <img class="shot small" src="assets/explorer-tray-menu.png" width="494" height="388" loading="lazy" decoding="async" alt="The tray menu of the app, with the options listed below">
     </figure>
     <div class="table-wrap">
       <table lang="en">
@@ -252,6 +259,7 @@
         <tbody>
           <tr><td>Reopen your folders when File Explorer opens</td><td>On</td></tr>
           <tr><td>Reopen the last session now</td><td>When no window is open</td></tr>
+          <tr><td>Recently closed windows</td><td>When there are any</td></tr>
           <tr><td>Back-to-top button in the file view</td><td>On</td></tr>
           <tr><td>Reopen closed tabs with Ctrl+Shift+T</td><td>On</td></tr>
           <tr><td>Folders opened by other apps go into a tab (like Chrome)</td><td>On</td></tr>
@@ -267,7 +275,8 @@
         <thead><tr><th scope="col">Voce del menu</th><th scope="col">Predefinito</th></tr></thead>
         <tbody>
           <tr><td>Riapri le cartelle all'apertura di Esplora file</td><td>Attiva</td></tr>
-          <tr><td>Riapri ora l'ultima sessione</td><td></td></tr>
+          <tr><td>Riapri ora l'ultima sessione</td><td>Quando non ci sono finestre aperte</td></tr>
+          <tr><td>Finestre chiuse di recente</td><td>Quando ce ne sono</td></tr>
           <tr><td>Pulsante «Torna su» nella vista dei file</td><td>Attiva</td></tr>
           <tr><td>Riapri la scheda chiusa con Ctrl+Maiusc+T</td><td>Attiva</td></tr>
           <tr><td>Cartelle aperte da altri programmi in una scheda (come Chrome)</td><td>Attiva</td></tr>
@@ -290,12 +299,12 @@
       <ul lang="en">
         <li>The app works offline: no network access, no telemetry, no account.</li>
         <li>It never reads the content of your files. It stores folder paths, because it needs them to reopen your windows.</li>
-        <li>Everything stays in <code>%LOCALAPPDATA%\VTabsExplorer</code>: the options, the last session, the closed tabs, the groups and the logs. The logs contain folder paths: have a look before sharing them.</li>
+        <li>Everything stays in <code>%LOCALAPPDATA%\VTabsExplorer</code>: the options, the last session, the closed tabs and windows, the groups and the logs. The logs contain folder paths: have a look before sharing them.</li>
       </ul>
       <ul lang="it">
         <li>L'app funziona offline: niente rete, niente telemetria, nessun account.</li>
         <li>Non legge mai il contenuto dei file. Salva i percorsi delle cartelle, perché le servono per riaprire le finestre.</li>
-        <li>Tutto resta in <code>%LOCALAPPDATA%\VTabsExplorer</code>: le opzioni, l'ultima sessione, le schede chiuse, i gruppi e i registri. I registri contengono percorsi di cartelle: controllali prima di condividerli.</li>
+        <li>Tutto resta in <code>%LOCALAPPDATA%\VTabsExplorer</code>: le opzioni, l'ultima sessione, le schede e le finestre chiuse, i gruppi e i registri. I registri contengono percorsi di cartelle: controllali prima di condividerli.</li>
       </ul>
     </div>
   </section>
@@ -303,7 +312,7 @@
   <section id="faq">
     <h2><span lang="en">Questions</span><span lang="it">Domande</span></h2>
     <div class="faq" lang="en">
-      <details><summary>Do I need the vertical tabs for the other features?</summary><div><p>No. Session restore, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>, folders in tabs and the back-to-top button work on their own, from outside File Explorer.</p></div></details>
+      <details><summary>Do I need the vertical tabs for the other features?</summary><div><p>No. Session restore, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>, the list of closed windows, folders in tabs and the back-to-top button work on their own, from outside File Explorer.</p></div></details>
       <details><summary>Does it change File Explorer?</summary><div><p>No. Nothing changes on disk. While the app runs, the vertical tabs and the folders bar come from a module loaded into File Explorer. Turn them off and File Explorer's own tab strip and navigation pane come back right away. Exit the app, or uninstall it, and the module leaves File Explorer completely.</p></div></details>
       <details><summary>What happens if File Explorer crashes?</summary><div><p>Windows restarts it as usual. If the module was loaded, the app suspends the vertical tabs and the folders bar and tells you. Your folders come back the next time you open File Explorer.</p></div></details>
       <details><summary>Why doesn't the bar show all my Quick Access folders?</summary><div><p>Windows lists at most 50 folders pinned to Quick Access, in the navigation pane and in Home too, and the bar shows the same ones. If you pin more, the last ones don't appear anywhere.</p></div></details>

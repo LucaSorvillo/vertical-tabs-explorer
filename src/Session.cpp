@@ -158,9 +158,17 @@ namespace xpx
             return MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
         }
 
-        // Finestre di un file (sessione o pila): ogni "window" ne comincia una; kinds riceve il resto della riga "window"
-        // (vuoto nella sessione, "whole"/"tabs" nella pila). false se il file c'è ma non comincia con header.
-        bool ReadWindows(std::wstring const& file, const char* header, std::vector<Window>& windows, std::vector<std::string>* kinds)
+        // Quello che solo la pila dice di ogni finestra.
+        struct EntryInfo
+        {
+            std::string kind;       // resto della riga "window": "whole", "tabs" o "tabs at 3"
+            long long closedAt = 0; // riga "closed"
+        };
+
+        // Finestre di un file (sessione o pila): ogni "window" ne comincia una; info riceve i dati della pila (nella sessione
+        // sono vuoti). false se il file c'è ma non comincia con header. Le righe sconosciute si saltano, così una versione
+        // vecchia legge anche i file di una più nuova.
+        bool ReadWindows(std::wstring const& file, const char* header, std::vector<Window>& windows, std::vector<EntryInfo>* info)
         {
             const HANDLE handle = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                                               FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -182,7 +190,7 @@ namespace xpx
             {
                 return false;
             }
-            std::vector<std::string> foundKinds;
+            std::vector<EntryInfo> found;
             while (std::getline(in, line))
             {
                 if (!line.empty() && line.back() == '\r')
@@ -195,7 +203,7 @@ namespace xpx
                 if (key == "window")
                 {
                     windows.emplace_back();
-                    foundKinds.push_back(value);
+                    found.push_back(EntryInfo{ value });
                 }
                 else if (windows.empty())
                 {
@@ -211,6 +219,10 @@ namespace xpx
                     {
                         windows.back().placement = p;
                     }
+                }
+                else if (key == "closed")
+                {
+                    found.back().closedAt = std::atoll(value.c_str());
                 }
                 else if (key == "active")
                 {
@@ -229,13 +241,13 @@ namespace xpx
                     windows.back().tabs.back().color = TabColorFromKey(FromUtf8(value));
                 }
             }
-            // Finestre senza schede: via (con il loro tipo).
+            // Finestre senza schede: via (con i loro dati).
             for (size_t i = windows.size(); i-- > 0;)
             {
                 if (windows[i].tabs.empty())
                 {
                     windows.erase(windows.begin() + static_cast<std::ptrdiff_t>(i));
-                    foundKinds.erase(foundKinds.begin() + static_cast<std::ptrdiff_t>(i));
+                    found.erase(found.begin() + static_cast<std::ptrdiff_t>(i));
                 }
             }
             for (auto& window : windows)
@@ -245,9 +257,9 @@ namespace xpx
                     window.active = 0;
                 }
             }
-            if (kinds)
+            if (info)
             {
-                *kinds = std::move(foundKinds);
+                *info = std::move(found);
             }
             return true;
         }
@@ -293,6 +305,10 @@ namespace xpx
                 out << " at " << entry.index;
             }
             out << "\n";
+            if (entry.closedAt > 0)
+            {
+                out << "closed " << entry.closedAt << "\n";
+            }
             WriteWindow(out, entry.window);
         }
         return WriteAtomically(file, out.str());
@@ -301,18 +317,19 @@ namespace xpx
     std::vector<ClosedEntry> LoadClosedStack(std::wstring const& file)
     {
         std::vector<Window> windows;
-        std::vector<std::string> kinds;
+        std::vector<EntryInfo> info;
         std::vector<ClosedEntry> entries;
-        if (!ReadWindows(file, kClosedHeader, windows, &kinds))
+        if (!ReadWindows(file, kClosedHeader, windows, &info))
         {
             Log(L"Schede chiuse non valide in %s: ignorate.", file.c_str());
             return entries;
         }
         for (size_t i = 0; i < windows.size(); ++i)
         {
-            const std::string kind = i < kinds.size() ? kinds[i] : std::string{};
+            const std::string& kind = info[i].kind;
             const size_t at = kind.find(" at ");
-            entries.push_back(ClosedEntry{ kind == "whole", std::move(windows[i]), at == std::string::npos ? -1 : std::atoi(kind.c_str() + at + 4) });
+            entries.push_back(ClosedEntry{ kind == "whole", std::move(windows[i]), at == std::string::npos ? -1 : std::atoi(kind.c_str() + at + 4),
+                                           info[i].closedAt });
         }
         return entries;
     }

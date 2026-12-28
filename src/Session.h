@@ -41,13 +41,14 @@ namespace xpx
     Session LoadSession(std::wstring const& file);
 
     // Pila di Ctrl+Maiusc+T su disco (come le schede chiuse di Chrome: resta riavviando la tray o il PC). Stesso formato
-    // della sessione, con il tipo di ogni voce: una finestra intera o delle schede. La prima voce è la più vecchia. Lista
-    // vuota = file cancellato.
+    // della sessione, con il tipo di ogni voce (una finestra intera o delle schede) e l'ora di chiusura. La prima voce è la
+    // più vecchia. Lista vuota = file cancellato.
     struct ClosedEntry
     {
         bool wholeWindow = false;
         Window window;
-        int index = -1; // posto che aveva la scheda chiusa nella sua finestra (solo schede singole; -1 = non noto)
+        int index = -1;         // posto che aveva la scheda chiusa nella sua finestra (solo schede singole; -1 = non noto)
+        long long closedAt = 0; // quando è stata chiusa (secondi dal 1970, UTC); 0 = non si sa (es. file fino alla 1.6.1)
     };
     bool SaveClosedStack(std::wstring const& file, std::vector<ClosedEntry> const& entries);
     std::vector<ClosedEntry> LoadClosedStack(std::wstring const& file);

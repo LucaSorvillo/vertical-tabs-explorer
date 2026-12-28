@@ -36,24 +36,6 @@ function Get-LogCount([string]$Pattern) {
     if (-not (Test-Path $path)) { return 0 }
     @(Get-Content $path -Encoding UTF8 | Where-Object { $_ -match $Pattern }).Count
 }
-function Rect([int64]$Hwnd) { $p = Get-Placement $Hwnd; '{0},{1},{2},{3}' -f $p.rcNormal.Left, $p.rcNormal.Top, $p.rcNormal.Right, $p.rcNormal.Bottom }
-# Esegue un'azione che apre finestre di Esplora file osservando come compaiono (con il segnale che in
-# modalità prova permette di velarle) e aspetta la condizione finale
-function Watch-Appearance([scriptblock]$Action, [scriptblock]$Until, [int]$TimeoutMs = 30000) {
-    [IO.File]::WriteAllText($XpxDevArm, 'prova')
-    $watch = New-Object XpxAppearance
-    $watch.Start()
-    try {
-        $value = & $Action
-        $ok = Wait-Until $Until $TimeoutMs
-        Start-Sleep -Milliseconds 800
-    }
-    finally {
-        $appearance = $watch.Stop()
-        Remove-Item -LiteralPath $XpxDevArm -ErrorAction SilentlyContinue
-    }
-    [pscustomobject]@{ Value = $value; Done = $ok; Appearance = $appearance }
-}
 # Apre Esplora file su una cartella e aspetta che VTabsExplorer abbia finito di ripristinare. La finestra
 # aperta è la prima a comparire (la sua scheda può essere già stata portata altrove dal ripristino, e
 # Esplora file può mostrare una finestra che teneva pronta, nascosta)
@@ -63,19 +45,6 @@ function Open-AndWaitRestore([string]$Path) {
     $first = @($r.Appearance | Where-Object { [XpxKit]::IsWindow([IntPtr]$_.Hwnd) }) | Select-Object -First 1
     [pscustomobject]@{ Hwnd = $(if ($first) { $first.Hwnd } else { 0 }); Restored = $r.Done; Appearance = $r.Appearance }
 }
-# Finestre nuove comparse già complete: velate finché mancavano schede (visibili incomplete al massimo
-# per un istante: una finestra che Esplora file teneva pronta si vela solo quando compare)
-function Test-AppearedComplete($Appearance) {
-    $windows = @($Appearance | Where-Object { $_.FinalTabs -gt 0 })
-    $windows.Count -gt 0 -and @($windows | Where-Object { -not $_.Veiled -or $_.VisibleIncompleteMs -gt 100 -or $_.FirstVisibleTabs -lt 1 }).Count -eq 0
-}
-function Format-Appearance($Appearance) {
-    (@($Appearance) | Where-Object { $_.FinalTabs -gt 0 } | ForEach-Object {
-            '{0} schede, {1}, visibile incompleta {2} ms' -f $_.FinalTabs,
-            $(if ($_.Veiled) { 'velata per {0:N1} s' -f (($_.VeiledUntilMs - $_.FirstSeenMs) / 1000) } else { 'mai velata' }), $_.VisibleIncompleteMs
-        }) -join '; '
-}
-
 $T = $XpxTestRoot
 $A, $B, $C, $D, $E, $F, $G = 'A', 'B', 'C', 'D', 'E', 'F', 'G' | ForEach-Object { Join-Path $T $_ }
 # Finestre abbastanza larghe perché la barra delle schede non scorra (lo scorrimento ha un caso a sé)
@@ -106,7 +75,7 @@ try {
     [IO.File]::WriteAllText($XpxDevFilter, $T, (New-Object Text.UTF8Encoding $false))
     Stop-Tray
     # (closed-dev.txt: pila di Ctrl+Maiusc+T della modalità prova, su disco: si parte senza schede chiuse di un giro precedente)
-    Remove-Item -LiteralPath $XpxDevSession, $XpxDevArm, (Join-Path $XpxData 'closed-dev.txt') -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $XpxDevSession, $XpxDevArm, $XpxDevClosed -ErrorAction SilentlyContinue
     Set-XpxOption 'Debug' 'VerboseLog' '1' # tempi nel log durante la prova (alla fine si rimettono le impostazioni)
     # Le finestre di prova si aprono dal processo della prova, come una cartella aperta da un altro programma: qui devono
     # restare finestre (le cartelle in una scheda hanno la loro prova, Test-OpenInTabs.ps1).
@@ -368,13 +337,14 @@ try {
     # registrarla (Test-HotkeyHeld); l'azione si chiede con --reopen-tab, lo stesso comando della
     # scorciatoia. La pila delle schede chiuse sta su disco (closed-dev.txt in modalità prova, come le
     # schede chiuse di Chrome resta riavviando la tray o il PC): per cominciare vuota la si cancella con
-    # la tray ferma. La preparazione avviene con il ripristino all'apertura spento, altrimenti aprire la
-    # finestra di prova farebbe tornare la sessione del caso precedente.
+    # la tray ferma, insieme alla sessione salvata (con Esplora file chiuso le sue finestre entrano nella
+    # pila: si possono scegliere dal menu della tray). La preparazione avviene con il ripristino all'apertura
+    # spento, altrimenti aprire la finestra di prova farebbe tornare la sessione del caso precedente.
     Close-TestWindows
     Set-XpxOption 'ReopenTab' 'Enabled' '1'
     Set-XpxOption 'Session' 'RestoreOnOpen' '0'
     Stop-Tray
-    Remove-Item -LiteralPath (Join-Path $XpxData 'closed-dev.txt') -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $XpxDevClosed, $XpxDevSession -ErrorAction SilentlyContinue
     Start-Tray
     Start-Sleep -Milliseconds 800
     $w = Open-TestWindow $A
@@ -472,7 +442,7 @@ try {
                 Close-TestTab $w 'A'
                 Wait-Until { (Format-DevSession) -notmatch 'A' } 8000 | Out-Null
                 Start-Sleep -Milliseconds 800
-                Check '  pila delle schede chiuse su disco (closed-dev.txt)' (Test-Path (Join-Path $XpxData 'closed-dev.txt'))
+                Check '  pila delle schede chiuse su disco (closed-dev.txt)' (Test-Path $XpxDevClosed)
                 Stop-Tray
                 Start-Tray
                 Wait-Until { (Get-XpxLog 3) -match 'Modalità prova' } 6000 | Out-Null
@@ -503,7 +473,7 @@ finally {
         if ([XpxAppearance]::IsVeiled($h)) { $veiled++ }
     }
     Check 'Nessuna finestra resta invisibile' ($veiled -eq 0) "velate: $veiled"
-    Remove-Item -LiteralPath $XpxDevArm, (Join-Path $XpxData 'dev-drop-newtab.txt'), (Join-Path $XpxData 'closed-dev.txt') -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $XpxDevArm, (Join-Path $XpxData 'dev-drop-newtab.txt'), $XpxDevClosed -ErrorAction SilentlyContinue
     # Con qualche errore la tray non resta ad agire sulle finestre dell'utente.
     if (@($results | Where-Object { -not $_.Ok }).Count -gt 0) {
         Stop-Tray
