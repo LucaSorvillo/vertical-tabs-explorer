@@ -77,10 +77,12 @@ comes from `main.cpp` in `vtupdate::App`.
   once a minute). It goes back to work, and a notification asks to restart the PC or File Explorer.
 - **Hardening.** The tray app reads data from the network, so its executable is built with Control Flow Guard and marked as
   compatible with the processor's shadow stack (CET). The module isn't: it runs inside File Explorer, under its rules.
-- **Publishing.** `tools\New-UpdateFile.ps1 -NotesEn … -NotesIt …` writes `dist\update.txt` for the setup in `dist` and signs
-  it. With that setup installed and running, `tools\Watch-Defender.ps1` then watches Microsoft Defender for 40 minutes: the
-  verdict of its online service comes minutes after a new file is first seen, and a scan on the PC doesn't predict it. The
-  release is prepared as a draft with both files attached, then published, so nobody finds it half ready.
+- **Publishing.** The files of a release are the ones that GitHub Actions builds from the commit on `main`, tested and
+  published as they are. `tools\New-UpdateFile.ps1 -NotesEn … -NotesIt …` writes `dist\update.txt` for that setup and signs
+  it, on the PC that has the key. With the setup installed and running, `tools\Watch-Defender.ps1` then watches Microsoft
+  Defender for 40 minutes: the verdict of its online service comes minutes after a new file is first seen, and a scan on the
+  PC doesn't predict it. The release is prepared as a draft with both files attached, then published, so nobody finds it
+  half ready.
 - **Tests.** `tools\test\Test-Update.ps1` installs a test copy with another name and `AppId`, lowers its version number and
   serves `update.txt` and the setup from a local server. `dev-update.txt` in the data folder gives the app its port: the
   address is always `127.0.0.1`. The signature is still checked, and test files have a different first line, which the app
@@ -228,12 +230,18 @@ closed with Exit. The [README](README.md#privacy) lists what each one contains.
 ## Build and tests
 
 - `build.ps1` loads the Visual Studio x64 environment, generates the projections and builds with CMake + Ninja
-  into `build\bin`. It also restarts the tray app if it was running.
+  into `build\bin`. It also restarts the tray app if it was running. With `-Installer` it makes the setup too.
 - `tools\Make-Icon.ps1` draws the app icon, the tray icon on a dark tile, into `src\VTabsExplorer.ico` (used by the
   executable and the setup) and into the PNGs of the website and the README.
-- `tools\Generate-Projections.ps1` runs `cppwinrt.exe` on the Windows SDK and on the Windows App SDK runtime
-  that `explorer.exe` loads (`%windir%\SystemApps\Microsoft.WindowsAppRuntime.CBS*`), so the interfaces match
-  the ones in the process.
+- `tools\Generate-Projections.ps1` runs `cppwinrt.exe` on the Windows SDK and on the metadata (`.winmd`) of the official
+  Windows App SDK packages, at fixed versions and with their SHA-256 checked. The version is the one of the runtime that
+  `explorer.exe` loads; public interfaces don't change afterwards, so the same code works with later runtimes. Nothing is
+  read from what is installed on the PC: every machine generates the same code.
+- The version number is written only in `installer\VTabsExplorer.iss`: CMake reads it from there and puts it into the app and the
+  module (`Version.h`).
+- `.github\workflows\build.yml` builds the app, the module and the setup on a machine hosted by GitHub, at every push to
+  `main` and for every pull request. `tools\Test-Package.ps1` then checks that the three files have the same name, publisher
+  and version, and that the app and the module contain no path of the PC that built them.
 - `installer\VTabsExplorer.iss` is the Inno Setup script: per-user install, no admin rights, English and
   Italian. It offers to turn on the vertical tabs and the folders bar.
 - `tools\test` contains the end-to-end tests:

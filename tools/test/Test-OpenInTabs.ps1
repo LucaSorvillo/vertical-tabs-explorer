@@ -197,7 +197,7 @@ try {
     }
     Check 'Velo in ritardo: comunque in una scheda' (@($inTab).Count -eq $lates.Count) ("con ritardi di {0} ms: riuscite {1}" -f ($lates -join ', '), $(if ($inTab) { $inTab -join ', ' } else { 'nessuna' }))
     Start-Sleep -Milliseconds 1200
-    $listed = @((Get-XpxLogSince $from) -match 'ricordata una finestra').Count
+    $listed = @(@(Get-XpxLogSince $from) -match 'ricordata una finestra').Count
     Check '  nessuna tra le finestre chiuse da riaprire' ($listed -eq 0) "$listed"
     Set-Content -LiteralPath $devMerge -Value 'external' -Encoding ASCII
 

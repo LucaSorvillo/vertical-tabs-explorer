@@ -853,6 +853,7 @@ Requisiti: Visual Studio con strumenti C++ x64 (CMake e Ninja inclusi), Windows 
 
 ```powershell
 .\build.ps1                       # Release in build\bin (chiude e riavvia la tray se è aperta)
+.\build.ps1 -Installer            # anche l'installer in dist (serve Inno Setup 6)
 build\bin\VTabsExplorer.exe          # avvia la tray
 build\bin\VTabsExplorer.exe --restore-now   # riapre subito l'ultima sessione
 build\bin\VTabsExplorer.exe --reopen-tab    # riapre l'ultima scheda chiusa (come Ctrl+Maiusc+T)
@@ -863,9 +864,8 @@ build\bin\VTabsExplorer.exe --inject-pid N  # (sviluppo) mod in un explorer.exe 
 ```
 
 `build.ps1` genera prima le proiezioni C++/WinRT della mod (`tools\Generate-Projections.ps1`) dai
-`.winmd` del runtime WinUI 3 che usa Esplora file stesso (`%windir%\SystemApps\Microsoft.WindowsAppRuntime.CBS*`,
-quello caricato da explorer.exe), più i metadati di WebView2 dal pacchetto NuGet ufficiale; si
-rigenerano da sole quando cambia la versione del runtime. Una mod ricompilata entra in Esplora file
+metadati dei pacchetti NuGet ufficiali del Windows App SDK (la versione del runtime che usa Esplora file)
+e di WebView2, a versione fissa; si rigenerano da sole quando la versione cambia. Una mod ricompilata entra in Esplora file
 solo dopo il suo riavvio (la tray la porta nel processo nuovo alla prima finestra).
 
 ## Test
@@ -1815,7 +1815,8 @@ Trappole trovate scrivendo le prove: UI Automation da PowerShell vede i controll
 tipo (quella nativa li vede giusti); `EnumWindows` non elenca le finestre delle notifiche (`Windows.UI.Core.CoreWindow` di
 ShellExperienceHost), `FindWindowEx` sì; `BM_CLICK` a una finestra non attiva può andare perso.
 
-**Pubblicare una versione**: numero in `CMakeLists.txt`, `.rc` e `.iss`; `build.ps1`; installer con ISCC; `Test-Update.ps1`;
+**Pubblicare una versione**: numero nel file `.iss` (solo lì); push su `main`; si scaricano i tre file compilati da GitHub
+Actions per quel commit, al posto di quelli in `build\bin` e `dist`; prove, `Test-Update.ps1` compresa;
 `tools\New-UpdateFile.ps1 -NotesEn … -NotesIt …`; quell'installer installato e in uso, e intanto `tools\Watch-Defender.ps1`
 (40 minuti senza segnalazioni: la scansione a mano non basta); release in bozza con l'installer e `update.txt`, poi
 pubblicata come ultima. Senza `update.txt` le app installate non vedono la versione.
@@ -1885,6 +1886,28 @@ ogni 20 s, cercato in tutta la finestra quando nell'isola non si trovava, e "Tor
 contatore sbagliato e un cookie morto: gli stessi sintomi, e la colonna torna, anche con la finestra ingrandita o ridotta a icona.
 Nel repository ci sono `Test-Discovery.ps1 -NoUia` e `Test-TabOrder.ps1`: con la mod nessuna lettura in un minuto di uso, una sola
 dopo uno spostamento; senza, nessuna a PC fermo e 2 o 3 al minuto in uso.
+
+## Compilata da GitHub, e la firma digitale (dalla 1.8.1)
+
+Chi firma il lavoro di altri vuole vedere che i file nascono dal codice pubblico, non sul PC di qualcuno. Fino alla 1.8.0 la
+compilazione riusciva solo su un PC come quello che pubblica. Cosa è cambiato:
+
+- **I metadati.** Le proiezioni C++/WinRT si generavano dai `.winmd` del runtime caricato da Esplora file, che su un Windows
+  Server non ci sono. Ora vengono dai pacchetti NuGet ufficiali della stessa versione (WinUI 3.2.1), con versione e impronta fisse.
+  La prova che non è cambiato niente: i file oggetto della mod, compilati nei due modi, hanno le stesse istruzioni, riga per riga
+  (534.000 righe di disassemblato, zero differenze).
+- **I percorsi nella DLL.** C++/WinRT scrive in ogni controllo di errore il file sorgente e la riga (`source_location`): la mod
+  pubblicata conteneva i nomi delle cartelle del PC che l'aveva compilata. `WINRT_NO_SOURCE_LOCATION` li toglie, e
+  `tools\Test-Package.ps1` controlla che non tornino.
+- **La versione** era scritta in tre file; ora solo in quello dell'installer. Anche la mod ha la sua risorsa di versione.
+- **Il compilatore di GitHub è più recente** di quello sul PC (MSVC 14.52 contro 14.51), quindi i file da provare sono quelli
+  scaricati da lì, non quelli compilati qui.
+
+**La firma.** La SignPath Foundation firma gratis i progetti open source, con un certificato a nome suo. Chiede: licenza libera,
+file compilati da GitHub, una "code signing policy" nella pagina del progetto (nel README e nel sito), nome e versione uguali in tutti i
+file, l'approvazione a mano di ogni versione, e che il progetto sia già conosciuto. Se accetta, l'ordine diventa: GitHub
+compila app e mod, SignPath le firma, GitHub ne fa l'installer, SignPath firma anche quello. `update.txt` si fa per ultimo, perché
+descrive l'installer già firmato, e sempre sul PC che ha la chiave.
 
 ## Lingua dei testi (dalla 1.1.0)
 

@@ -179,10 +179,10 @@ Un clic riporta all'inizio senza togliere il fuoco a Esplora file.
    nelle finestre di Esplora file.
 
 > [!IMPORTANT]
-> L'installer non ha una firma digitale, quindi Windows SmartScreen può mostrare "PC protetto da Windows".
-> Fai clic su **Ulteriori informazioni** › **Esegui comunque**. Per le schede verticali e la barra delle
-> cartelle, l'app carica un modulo dentro Esplora file: qualche antivirus potrebbe segnalarlo. Il codice
-> sorgente è tutto qui, e puoi compilarlo da te.
+> L'installer non ha ancora una [firma digitale](#firma-digitale-code-signing-policy), quindi Windows SmartScreen può
+> mostrare "PC protetto da Windows". Fai clic su **Ulteriori informazioni** › **Esegui comunque**. Per le schede verticali
+> e la barra delle cartelle, l'app carica un modulo dentro Esplora file: qualche antivirus potrebbe segnalarlo. Il
+> codice sorgente è tutto qui: GitHub ne ricava i file di ogni release, e puoi compilarlo anche da te.
 
 ## Aggiornamenti
 
@@ -279,6 +279,20 @@ una scheda e "Torna su" non caricano nulla dentro Esplora file.
   - `tray-exited.txt`: c'è solo mentre l'app è chiusa con **Esci**, perché le finestre aperte sappiano di tornare
     normali.
 
+## Firma digitale (code signing policy)
+
+Le release non hanno ancora una firma digitale. L'idea è farle firmare dalla SignPath Foundation, che lo fa gratis per i
+progetti open source. Se il progetto viene accettato: firma digitale gratuita fornita da [SignPath.io](https://signpath.io/),
+certificato della [SignPath Foundation](https://signpath.org/).
+
+- **Che cosa si firma**: l'app, il suo modulo e l'installer, e solo quelli che
+  [GitHub Actions](https://github.com/LucaSorvillo/vertical-tabs-explorer/actions/workflows/build.yml)
+  compila dal codice sorgente di questo repository. I file di ogni release dalla 1.8.1 sono fatti così.
+- **Chi scrive, controlla e approva**: [LucaSorvillo](https://github.com/LucaSorvillo). Le modifiche proposte da altri si
+  controllano prima di farle entrare, e ogni release si approva a mano prima della firma.
+- **Privacy**: vedi [Privacy](#privacy). L'unico collegamento che fa l'app è il controllo degli aggiornamenti descritto lì,
+  e si può spegnere.
+
 ## Come funziona
 
 `VTabsExplorer.exe` segue finestre e schede di Esplora file dall'esterno, con le interfacce COM della shell
@@ -306,17 +320,15 @@ Servono:
   con C++/WinRT, CMake e Ninja (tutti compresi nel carico di lavoro).
 - [Inno Setup 6](https://jrsoftware.org/isinfo.php), solo per l'installer.
 
-Le proiezioni C++/WinRT si generano dal runtime Windows App SDK che carica Esplora file stesso
-(`%windir%\SystemApps\Microsoft.WindowsAppRuntime.CBS*`). Nessun file Microsoft viene copiato nel repository.
-
 ```powershell
 .\build.ps1                     # Release in build\bin (riavvia l'app nella tray se è aperta)
 .\build.ps1 -Config Debug       # versione di debug
-& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\VTabsExplorer.iss   # installer in dist\
+.\build.ps1 -Installer          # Release, più l'installer in dist\
 ```
 
-La prima compilazione scarica i metadati del pacchetto NuGet `Microsoft.Web.WebView2` (solo il suo `.winmd`),
-a cui fa riferimento `Microsoft.UI.Xaml.winmd`.
+La prima compilazione scarica da nuget.org i pacchetti ufficiali del Windows App SDK e di WebView2 (circa 100 MB), ne
+controlla l'impronta SHA-256 e tiene solo i metadati (`.winmd`), da cui genera le proiezioni C++/WinRT. Nessun file di
+Microsoft viene copiato nel repository. [GitHub Actions](.github/workflows/build.yml) compila ogni modifica nello stesso modo.
 
 Una copia compilata da te non controlla gli aggiornamenti, e nel suo menu l'opzione non c'è: lo fa solo quella installata.
 

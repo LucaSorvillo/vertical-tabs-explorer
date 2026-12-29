@@ -1,5 +1,5 @@
 ; Installer for Vertical Tabs for File Explorer (VTabsExplorer) - Inno Setup 6
-; Build:  "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" installer\VTabsExplorer.iss   (after build.ps1)
+; Build:  build.ps1 -Installer
 ; Per-user install: no administrator rights needed.
 
 ; (tools\test\Test-Update.ps1 builds a copy with another name and AppId: it never touches a real installation)
@@ -10,7 +10,8 @@
   #define AppGuid "2BD4CA10-B40C-4D81-8298-3D1A751ADF15"
 #endif
 #define AppShortName "VTabsExplorer"
-#define AppVersion "1.8.0"
+; The only place with the version number: CMakeLists.txt and the tools read it from here
+#define AppVersion "1.8.1"
 #define AppPublisher "LucaSorvillo"
 #define AppRepo "https://github.com/LucaSorvillo/vertical-tabs-explorer"
 #define AppSite "https://lucasorvillo.github.io/vertical-tabs-explorer/"
@@ -35,6 +36,7 @@ AppSupportURL={#AppRepo}/issues
 AppUpdatesURL={#AppRepo}/releases
 AppCopyright=Copyright (c) 2026 {#AppPublisher} - MIT License
 VersionInfoVersion={#AppVersion}.0
+VersionInfoProductTextVersion={#AppVersion}
 VersionInfoDescription={#AppName} setup
 DefaultDirName={localappdata}\Programs\{#AppShortName}
 DefaultGroupName={#AppName}

@@ -177,10 +177,10 @@ back to the top without taking the focus away from File Explorer.
    File Explorer windows right away.
 
 > [!IMPORTANT]
-> The installer isn't code-signed, so Windows SmartScreen may show "Windows protected your PC". Click
-> **More info** › **Run anyway**. For the vertical tabs and the folders bar, the app loads a module into File
-> Explorer: some security software may flag that behavior. The source code is all here, and you can build it
-> yourself.
+> The installer isn't code-signed yet ([code signing policy](#code-signing-policy)), so Windows SmartScreen may show
+> "Windows protected your PC". Click **More info** › **Run anyway**. For the vertical tabs and the folders bar, the app
+> loads a module into File Explorer: some security software may flag that behavior. The source code is all here:
+> GitHub builds the files of every release from it, and you can build them yourself.
 
 ## Updates
 
@@ -271,6 +271,20 @@ back-to-top button don't load anything into File Explorer.
   - `tray-exited.txt`: there only while the app is closed with **Exit**, so the open windows know to go back to
     normal.
 
+## Code signing policy
+
+The releases aren't code-signed yet. The plan is to have them signed by the SignPath Foundation, which does it for free for
+open source projects. If the project is accepted: Free code signing provided by [SignPath.io](https://signpath.io/),
+certificate by [SignPath Foundation](https://signpath.org/).
+
+- **What gets signed**: the app, its module and the setup, and only the ones that
+  [GitHub Actions](https://github.com/LucaSorvillo/vertical-tabs-explorer/actions/workflows/build.yml)
+  builds from the source code in this repository. The files of every release since 1.8.1 are built that way.
+- **Committer, reviewer and approver**: [LucaSorvillo](https://github.com/LucaSorvillo). Changes proposed by others are
+  reviewed before they are merged, and every release is approved by hand before it is signed.
+- **Privacy**: see [Privacy](#privacy). The only connection the app makes is the update check described there, which you
+  can turn off.
+
 ## How it works
 
 `VTabsExplorer.exe` follows File Explorer windows and tabs from the outside with the shell's COM interfaces
@@ -298,17 +312,15 @@ You need:
   CMake and Ninja (all included in the workload).
 - [Inno Setup 6](https://jrsoftware.org/isinfo.php), only for the installer.
 
-The C++/WinRT projections are generated from the Windows App SDK runtime that File Explorer itself loads
-(`%windir%\SystemApps\Microsoft.WindowsAppRuntime.CBS*`). No Microsoft file is copied into the repository.
-
 ```powershell
 .\build.ps1                     # Release build in build\bin (restarts the tray app if it is running)
 .\build.ps1 -Config Debug       # debug build
-& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\VTabsExplorer.iss   # installer in dist\
+.\build.ps1 -Installer          # Release build, plus the installer in dist\
 ```
 
-The first build downloads the metadata of the `Microsoft.Web.WebView2` NuGet package (only its `.winmd`),
-which `Microsoft.UI.Xaml.winmd` refers to.
+The first build downloads the official Windows App SDK and WebView2 packages from nuget.org (about 100 MB), checks their
+SHA-256 and keeps only their metadata (`.winmd`), from which it generates the C++/WinRT projections. No Microsoft file is
+copied into the repository. [GitHub Actions](.github/workflows/build.yml) builds every change in the same way.
 
 A copy you build yourself doesn't check for updates and has no such option in its menu: only an installed one does.
 

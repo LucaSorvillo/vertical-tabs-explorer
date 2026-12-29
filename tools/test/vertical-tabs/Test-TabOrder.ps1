@@ -19,7 +19,7 @@ function Check([string]$Name, [bool]$Ok, [string]$Detail = '') { if ($Ok) { "  O
 function Send-ModCommand([int64]$Main, [string]$Command) { [IO.File]::WriteAllText((Join-Path $XpxData 'mod-command.txt'), ('{0:x} {1}' -f $Main, $Command), [Text.Encoding]::ASCII) }
 function Get-Version { [int64][XpxOrder]::GetProp([IntPtr]$script:w, 'VTabsExplorer.TabsVersion') }
 # Solo quelle della finestra di prova: la tray legge anche le finestre dell'utente, che durante la prova sono senza la mod
-function Get-Reads([int]$From) { @((Get-XpxLogSince $From) -match ("Barra delle schede della finestra {0:X16} \(ordine dell'albero" -f $script:w)).Count }
+function Get-Reads([int]$From) { @(@(Get-XpxLogSince $From) -match ("Barra delle schede della finestra {0:X16} \(ordine dell'albero" -f $script:w)).Count }
 function Get-Order { ((Format-DevSession) -replace '\*', '') }
 # Aspetta lasciando passare il tempo dei controlli periodici; con $Active il mouse si muove di zero pixel ogni 3 s
 function Wait-Quiet([int]$Seconds, [switch]$Active) {
