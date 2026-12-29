@@ -108,6 +108,7 @@ namespace xpx::mod
         // restoreLayout=false: la finestra si sta chiudendo, il layout non si rimette a posto (niente da ripristinare).
         void DisableNavBar(bool restoreLayout = true);
         void Unsubscribe();
+        void MarkTabsChanged();
         void SetNativeStripHidden(bool hidden);
         // L'elenco è alto quanto le sue righe, fino allo spazio lasciato dal "+" sottostante.
         void UpdateListHeight();

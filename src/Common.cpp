@@ -5,6 +5,8 @@
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <mutex>
 
 namespace xpx
@@ -59,13 +61,14 @@ namespace xpx
                                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE)
         {
-            return DevMerge::Off;
+            return {};
         }
         char buffer[64]{};
         DWORD read = 0;
         ReadFile(file, buffer, sizeof(buffer) - 1, &read, nullptr);
         CloseHandle(file);
-        return std::string_view(buffer, read).find("external") != std::string_view::npos ? DevMerge::External : DevMerge::On;
+        const char* late = strstr(buffer, "late ");
+        return { true, strstr(buffer, "external") != nullptr, late ? static_cast<DWORD>(strtoul(late + 5, nullptr, 10)) : 0 };
     }
 
     bool DevCountsControlPanel()

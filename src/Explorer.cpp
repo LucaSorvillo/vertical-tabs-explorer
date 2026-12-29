@@ -2,6 +2,7 @@
 
 #include "Common.h"
 #include "ControlPanel.h"
+#include "ModShared.h"
 
 #include <shellapi.h>
 #include <shlguid.h>
@@ -62,9 +63,20 @@ namespace xpx
         constexpr DWORD kLoadTimeoutMs = 3000;
         constexpr wchar_t kThisPc[] = L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
         constexpr wchar_t kHome[] = L"::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}";
-        // L'ordine delle schede si rilegge quando cambiano schede o titoli e comunque ogni 20 s (possono
-        // essere riordinate col mouse senza altri cambiamenti).
+        // L'ordine delle schede si rilegge quando cambiano schede o titoli, o quando la mod segnala uno spostamento
+        // (kTabsVersionProp). Senza la mod uno spostamento non si vede da fuori: si rilegge ogni 20 s, ma solo se intanto
+        // l'utente ha toccato mouse o tastiera. A PC fermo nessuna lettura: ognuna costa a Esplora file, e può inciampare in un
+        // difetto di Windows che ammutolisce l'accessibilità della finestra (vedi DESIGN-NOTES).
         constexpr ULONGLONG kOrderCacheMs = 20000;
+        // Barra che non risponde: si riprova subito qualche volta (una finestra appena aperta non ce l'ha ancora), poi di rado.
+        constexpr ULONGLONG kSilentRetryMs[] = { 0, 2'000, 5'000, 20'000, 60'000, 300'000, 1'800'000 };
+
+        // L'utente ha toccato mouse o tastiera da quel momento in poi?
+        bool InputSince(ULONGLONG tick)
+        {
+            LASTINPUTINFO info{ sizeof(info) };
+            return !GetLastInputInfo(&info) || GetTickCount64() - (GetTickCount() - info.dwTime) >= tick;
+        }
 
         std::wstring ClassOf(HWND hwnd)
         {
@@ -357,6 +369,7 @@ namespace xpx
     {
         m_shellWindows.Reset();
         m_orderCache.clear();
+        m_silent.clear();
         m_lastKnown.clear();
         m_lastPosition.clear();
     }
@@ -486,9 +499,12 @@ namespace xpx
         {
             return result;
         }
-        // La barra delle schede sta nell'isola XAML della finestra: cercarla lì evita di attraversare
-        // l'elenco dei file, che può avere migliaia di elementi. Solo se non c'è si cerca in tutta la finestra.
-        for (HWND root : { HeaderIsland(window), window })
+        // La barra delle schede sta nell'isola XAML della finestra: cercarla lì evita di attraversare l'elenco dei file, che può
+        // avere migliaia di elementi. In tutta la finestra solo finché non la si è mai vista nell'isola (un altro Windows):
+        // dopo, un'isola senza schede vuol dire che l'accessibilità di quella finestra non risponde, e lì ogni elemento chiesto
+        // a vuoto resta per sempre nella memoria di Esplora file.
+        const HWND island = HeaderIsland(window);
+        for (HWND root : { island, m_tabsInIsland ? nullptr : window })
         {
             ComPtr<IUIAutomationElement> element;
             ComPtr<IUIAutomationElementArray> found;
@@ -546,7 +562,7 @@ namespace xpx
                     detail += L" " + std::to_wstring(entry.item.position) + L"@" +
                               (IsRectEmpty(&entry.rect) ? std::wstring(L"-") : std::to_wstring(entry.rect.left));
                 }
-                Log(L"Barra delle schede (ordine dell'albero, posizione@x):%s -> %s.", detail.c_str(),
+                Log(L"Barra delle schede della finestra %p (ordine dell'albero, posizione@x):%s -> %s.", window, detail.c_str(),
                     byPosition ? L"per posizione" : byX ? L"per coordinata" : L"ordine dell'albero");
             }
             if (byPosition)
@@ -568,6 +584,7 @@ namespace xpx
             {
                 result.push_back(std::move(entry.item));
             }
+            m_tabsInIsland = m_tabsInIsland || root == island;
             break;
         }
         return result;
@@ -587,14 +604,34 @@ namespace xpx
         std::sort(signature.begin(), signature.end());
 
         const ULONGLONG now = GetTickCount64();
+        const HANDLE version = GetPropW(window, kTabsVersionProp);
         std::vector<HWND> order;
         const auto cached = m_orderCache.find(window);
-        if (cached != m_orderCache.end() && cached->second.signature == signature && now - cached->second.tick < kOrderCacheMs)
+        if (cached != m_orderCache.end() && cached->second.signature == signature && cached->second.version == version &&
+            ((version && cached->second.complete) || now - cached->second.tick < kOrderCacheMs || !InputSince(cached->second.tick)))
         {
             order = cached->second.order;
         }
         else
         {
+            std::vector<TabItem> items;
+            Silence& silence = m_silent[window];
+            if (now >= silence.retryAt)
+            {
+                items = TabItems(window);
+                if (!items.empty())
+                {
+                    silence = {};
+                }
+                else
+                {
+                    silence.retryAt = now + kSilentRetryMs[std::min(silence.count, std::size(kSilentRetryMs) - 1)];
+                    if (++silence.count == std::size(kSilentRetryMs))
+                    {
+                        Log(L"Barra delle schede della finestra %p: l'accessibilità di Windows non risponde. Si riprova ogni mezz'ora.", window);
+                    }
+                }
+            }
             // Ogni scheda presente nella barra va al suo posto, abbinata per titolo alla sua finestra (a
             // parità di titolo, nell'ordine della shell): con le posizioni esatte al posto indicato, senza
             // nell'ordine della barra.
@@ -602,7 +639,7 @@ namespace xpx
             std::vector<bool> used(tabs.size(), false);
             size_t next = 0;
             size_t placed = 0;
-            for (auto const& item : TabItems(window))
+            for (auto const& item : items)
             {
                 const size_t slot = item.position > 0 ? static_cast<size_t>(item.position - 1) : next++;
                 if (slot >= slots.size() || slots[slot])
@@ -654,7 +691,7 @@ namespace xpx
             {
                 XPX_VLOG(L"Barra delle schede: %zu schede su %zu in vista, le altre al loro ultimo posto noto.", placed, tabs.size());
             }
-            m_orderCache[window] = CachedOrder{ std::move(signature), order, now };
+            m_orderCache[window] = CachedOrder{ std::move(signature), order, now, version, placed == tabs.size() };
         }
 
         std::vector<LiveTab const*> result;
@@ -696,6 +733,7 @@ namespace xpx
             mine.push_back(&live);
         }
         m_orderCache.erase(window); // le schede sono appena cambiate: l'ordine si rilegge
+        m_silent.erase(window);     // (anche se prima la barra non rispondeva: qui è una richiesta dell'utente, non un controllo periodico)
         std::vector<LiveTab> result;
         for (auto const* live : OrderTabs(window, mine))
         {
@@ -764,6 +802,7 @@ namespace xpx
         std::erase_if(m_lastKnown, [&](auto const& entry) { return !seenTabs.contains(entry.first); });
         std::erase_if(m_lastPosition, [&](auto const& entry) { return !seenTabs.contains(entry.first); });
         std::erase_if(m_orderCache, [&](auto const& entry) { return !seenWindows.contains(entry.first); });
+        std::erase_if(m_silent, [&](auto const& entry) { return !seenWindows.contains(entry.first); });
         return result;
     }
 

@@ -2,7 +2,10 @@
 # finestre dell'utente isolate: la finestra già aperta quando entra la mod si trova con la ricerca UI Automation; una
 # finestra nuova nello stesso processo (Ctrl+N = WM_COMMAND 0x7105 alla scheda) con l'aggancio a OnApplyTemplate, senza
 # ricerca; tutte e due con le schede verticali. Chiuse le finestre, nessun thread di finestra deve restare vivo (con la
-# diagnostica XAML ne restava uno per finestra: vedi README, "Problema noto").
+# diagnostica XAML ne restava uno per finestra: vedi DESIGN-NOTES, 2026-11-05). Con "Esci" la mod esce anche da un processo
+# rimasto senza finestre, pure se stava ancora aspettando la prima.
+# -NoUia: come se UI Automation non rispondesse (succede: vedi DESIGN-NOTES): la finestra già aperta si trova con il layout.
+param([switch]$NoUia)
 $ErrorActionPreference = 'Stop'
 . (Join-Path (Split-Path $PSScriptRoot -Parent) 'TestKit.ps1')
 Add-Type -Namespace XN -Name W -MemberDefinition @'
@@ -40,11 +43,13 @@ function Get-ContentX([int64]$Main) {
     $m = New-Object XpxKit+RECT; [void][XpxKit]::GetWindowRect([IntPtr]$Main, [ref]$m)
     $r.Left - $m.Left
 }
+function Test-ModIn([int]$ProcessId) { [bool](@((Get-Process -Id $ProcessId -ErrorAction SilentlyContinue).Modules) | Where-Object { $_.ModuleName -eq 'VTabsExplorerMod.dll' }) }
 function Cabinets([int]$ProcessId) { @([XN.W]::WindowsOf([uint32]$ProcessId) | Where-Object { ($_ -split '\|')[1] -eq 'CabinetWClass' } | ForEach-Object { [int64](($_ -split '\|')[2]) }) }
 
 $trayWnd = [XN.W]::FindWindow('Shell_TrayWnd', [IntPtr]::Zero)
 $shellPid = 0; [void][XN.W]::GetWindowThreadProcessId($trayWnd, [ref]$shellPid)
 $settingsFile = Join-Path $XpxData 'settings.ini'
+$devMod = Join-Path $XpxData 'dev-mod.txt'
 if (Test-Path $XpxDevFilter) { throw 'dev-filter.txt già presente' }
 $settingsBefore = [IO.File]::ReadAllBytes($settingsFile)
 $userWindows = Get-UserWindowCount
@@ -54,6 +59,7 @@ $script:fails = 0
 function Check([string]$Name, [bool]$Ok, [string]$Detail = '') { if ($Ok) { "  OK   $Name $Detail" } else { $script:fails++; "  FAIL $Name $Detail" } }
 $logStart = @(Get-Content (Join-Path $XpxData 'logs\mod.log') -Encoding UTF8).Count
 try {
+    Use-BuildTray
     Enter-VtIsolation
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
     'A' | ForEach-Object { New-Item -ItemType Directory -Force (Join-Path $T $_) | Out-Null }
@@ -65,6 +71,7 @@ try {
     Set-XpxOption 'VerticalTabs' 'Suspended' '0'
     Set-XpxOption 'VerticalTabs' 'Enabled' '1'
     Set-XpxOption 'NavBar' 'Enabled' '1'
+    if ($NoUia) { [IO.File]::WriteAllText($devMod, 'nouia') }
     Start-Tray
     Start-Process explorer.exe -ArgumentList "/separate,`"$(Join-Path $T 'A')`""
     Wait-Until { @(Get-TestWindows).Count -ge 1 } 8000 | Out-Null
@@ -87,9 +94,9 @@ try {
         Check '  con le schede verticali' $ok ("dopo {0:N0} ms" -f ((Get-Date) - $t0).TotalMilliseconds)
     }
     Start-Sleep -Milliseconds 1500
-    $log = @(Get-Content (Join-Path $XpxData 'logs\mod.log') -Encoding UTF8 | Select-Object -Skip $logStart | Where-Object { $_ -match "\[$sepPid[:\]]" })
+    $log = @(Get-Content (Join-Path $XpxData 'logs\mod.log') -Encoding UTF8 | Select-Object -Skip $logStart | Where-Object { $_ -match "\[ *$sepPid[:\]]" })
     Check 'agganci installati' ([bool]($log -match 'Agganci: OnApplyTemplate di TabView installato, GetAutomationControlTypeCore di .*TabViewItemAutomationPeer installato'))
-    Check 'finestra già aperta trovata dalla ricerca' ([bool]($log -match 'Ricerca della barra delle schede .*: trovata'))
+    Check 'finestra già aperta trovata dalla ricerca' ([bool]($log -match "Ricerca della barra delle schede .*: trovata$(if ($NoUia) { ' con il layout' } else { '\.' })"))
     Check 'due finestre gestite, la seconda senza ricerca' ([bool]($log -match 'finestre gestite: 2') -and @($log -match 'Ricerca della barra delle schede .*: trovata').Count -eq 1)
     Check 'nessun errore della mod' (-not ($log -match 'errore|Eccezione'))
     "--- log della mod:"
@@ -98,16 +105,28 @@ try {
     Start-Sleep -Milliseconds 4000
     if (Get-Process -Id $sepPid -ErrorAction SilentlyContinue) { $orphans = @(Get-OrphanThreads $sepPid).Count; Check 'chiuse le finestre, nessun thread resta vivo' ($orphans -eq 0) "(vivi: $orphans)" }
     else { Check 'processo di prova ancora vivo dopo la chiusura (non deve cadere)' $false }
+    # Senza finestre il processo resta vivo ancora per circa un minuto
+    $signal = Join-Path $XpxData 'tray-exited.txt' # lo scrive la tray con "Esci", e lo toglie quando riparte
+    & $XpxExe --exit
+    Check 'con "Esci" la mod esce anche dal processo rimasto senza finestre' (Wait-Until { -not (Test-ModIn $sepPid) } 12000)
+    Wait-Until { -not (Get-Process VTabsExplorer -ErrorAction SilentlyContinue) } 8000 | Out-Null
+    Remove-Item -LiteralPath $signal
+    & $XpxExe --inject-pid $sepPid
+    $in = Wait-Until { Test-ModIn $sepPid } 5000
+    Start-Sleep -Milliseconds 1500 # adesso aspetta la prima finestra
+    [IO.File]::WriteAllText($signal, '')
+    Check '  e se stava ancora aspettando la prima finestra' ($in -and (Wait-Until { -not (Test-ModIn $sepPid) } 12000)) "(entrata: $in)"
+    Check '  senza far cadere il processo' ([bool](Get-Process -Id $sepPid -ErrorAction SilentlyContinue))
 }
 finally {
     Close-TestWindows
     Start-Sleep -Milliseconds 500
     if ($sepPid -and $sepPid -ne $shellPid -and (Get-Process -Id $sepPid -ErrorAction SilentlyContinue) -and -not (Cabinets $sepPid)) { Stop-Process -Id $sepPid -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $XpxDevFilter -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $XpxDevFilter, $devMod -ErrorAction SilentlyContinue
     [IO.File]::WriteAllBytes($settingsFile, $settingsBefore)
     Exit-VtIsolation
-    Stop-Tray; Start-Tray
+    Stop-Tray; Start-UserTray
     Check 'finestre dell''utente invariate' ((Get-UserWindowCount) -eq $userWindows)
     "errori: $script:fails"
 }

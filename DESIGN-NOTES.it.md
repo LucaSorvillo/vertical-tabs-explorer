@@ -230,8 +230,9 @@ log compaiono solo i conteggi (finestre, schede), mai i percorsi delle cartelle 
   finestra; da ognuno si arriva alla cartella (`IShellBrowser` → `IShellView` → `IFolderView` → PIDL),
   salvata come nome di analisi (`C:\...`, `::{GUID}` per le cartelle virtuali) più il PIDL di riserva.
   L'ordine delle schede si legge dalla barra delle schede (XAML) con UI Automation, usando la posizione
-  esatta di ogni scheda nell'elenco (`PositionInSet`); la scheda attiva è la prima `ShellTabWindowClass`
-  nell'ordine Z dei figli della finestra.
+  esatta di ogni scheda nell'elenco (`PositionInSet`), e solo quando può essere cambiato (vedi "L'accessibilità
+  di Windows che smette di rispondere"); la scheda attiva è la prima `ShellTabWindowClass` nell'ordine Z dei
+  figli della finestra.
 - **Ripristino**: una finestra nuova si apre con il verbo `opennewwindow` (sempre una finestra a sé,
   anche se ce ne sono altre aperte); una scheda nuova con il comando "nuova scheda" della finestra
   (`WM_COMMAND` 0xA21B, come Ctrl+T, lo stesso usato da ExplorerTabUtility) e poi
@@ -377,7 +378,8 @@ facoltativa e protetta (vedi "Sicurezza della mod").
     finestre già aperte quando entra la mod, una ricerca UI Automation delle schede sull'isola
     dell'intestazione fa chiamare questo metodo sul thread della finestra; dal "peer" si risale alla scheda
     e alla barra. Fuori da una ricerca nostra l'aggancio passa oltre. La ricerca si ripete come rete di
-    sicurezza (ogni 5 s al più) per le finestre visibili non ancora gestite.
+    sicurezza (ogni 5 s al più) per le finestre visibili non ancora gestite. Se non trova niente, dalla 1.8.0
+    si passa dal layout (vedi "L'accessibilità di Windows che smette di rispondere").
 
   Gli agganci chiamano prima il metodo originale e tengono la barra solo con un riferimento debole.
   `Microsoft.UI.Xaml.dll` usa CFG, non XFG (Guard Flags `0x10017500`): un puntatore a una nostra funzione
@@ -473,8 +475,9 @@ facoltativa e protetta (vedi "Sicurezza della mod").
     una fascia più chiara di 48 px in cima: `#191919` + `#202020` = `#393939`, nel riquadro di spostamento e sotto
     l'intestazione delle colonne, che invece è una finestra a sé e resta scura. La funzione la importa
     `ExplorerFrame.dll` con il caricamento ritardato. La mod aggancia la voce nella sua tabella delle importazioni
-    ritardate (e in quella di `ieframe.dll`, se è caricata), chiamando la funzione vera attraverso le proprie
-    importazioni: il thunk del caricamento ritardato riscriverebbe la voce. L'aggancio ricorda le richieste e, con la
+    ritardate (fino alla 1.7.0 anche in quella di `ieframe.dll`: vedi "La mod che non riusciva a uscire"), chiamando la
+    funzione vera attraverso le proprie importazioni: il thunk del caricamento ritardato riscriverebbe la voce. L'aggancio
+    ricorda le richieste e, con la
     riga del titolo nascosta, limita il margine superiore all'inizio del contenuto. Con la barra delle cartelle accesa
     il limite è sotto di lei, che resta nel vetro come l'intestazione. Esplora file la richiama quando la finestra
     viene ingrandita o ripristinata (170 px al 125%, ridotti a 122 o 165). Spente le schede verticali torna la zona di
@@ -927,7 +930,7 @@ sapere se è tornata si guarda la finestra, non il file.
 `tools\test\Test-OpenInTabs.ps1` prova le cartelle aperte da altri programmi, in modalità prova e con
 `dev-merge.txt` nella cartella dei dati: senza, in modalità prova la funzione è spenta (le altre prove aprono
 finestre che devono restare finestre); con "external" dentro, ogni finestra nuova conta come aperta da un altro
-programma (la prova non decide chi è in primo piano). Apre le cartelle come i programmi veri:
+programma (la prova non decide chi è in primo piano), e con "late 400" il velo se ne accorge 400 ms dopo, come a PC carico. Apre le cartelle come i programmi veri:
 `explorer.exe <cartella>` e `explorer.exe /select,<file>` (riga di comando, es. IntelliJ: Windows apre la
 finestra in un explorer.exe "/factory" a sé, non in quello della barra), ShellExecute sulla cartella (come
 OBS: finestra nel processo della barra) e SHOpenFolderAndSelectItems (come "Mostra nella cartella" di molti
@@ -937,11 +940,18 @@ aperta per ultima e, portata in primo piano l'altra, in quella usata per ultima;
 una finestra; senza "external" e con una finestra di prova in primo piano (come Ctrl+N) resta una finestra.
 Per portare in primo piano una finestra di prova usa AttachThreadInput, solo se in primo piano c'è già una
 finestra di prova. Risultato (2026-11-05): **19 su 19**; suite principale 64 su 64.
+Dalla 1.8.0 (2026-12-29) prova anche il velo in ritardo, da 300 a 1500 ms: **21 su 21**. Fino alla 1.7.0 ogni tanto la cartella
+restava una finestra: il Worker guarda le finestre da sé ogni mezzo secondo, e se ne vedeva una
+nuova prima che il velo la segnalasse, a controllo finito le toglieva il velo e con lui la candidatura (nel registro
+"Finestra velata pronta in 0 ms", poi "Finestra nuova"). Con un ritardo più lungo andava in una scheda, ma restava anche tra le
+finestre chiuse da riaprire. Ora le candidate le decide solo `MergeIntoTabs`. Senza la correzione la prova fallisce sempre.
 
 Le schede verticali hanno prove a parte in `tools\test\vertical-tabs\`, tutte su finestre di prova in un
 **explorer.exe separato** (`explorer.exe /separate,<cartella>`): la tray in modalità prova con
 `[VerticalTabs] SkipShellProcess=1` (scritto prima di `Enabled=1`) non entra mai nel processo della barra
-delle applicazioni; `dev-windows.txt` (`Enter-VtIsolation` del TestKit) tiene ferme le finestre dell'utente per tutta la prova, anche quando la mod è già nel processo principale (verificato campionando ogni 300 ms la finestra dell'utente: nessun cambiamento); alla fine il processo di prova viene chiuso e le impostazioni rimesse:
+delle applicazioni; `dev-windows.txt` (`Enter-VtIsolation` del TestKit) tiene ferme le finestre dell'utente per tutta la prova, anche quando la mod è già nel processo principale (verificato campionando ogni 300 ms la finestra dell'utente: nessun cambiamento); alla fine il processo di prova viene chiuso e le impostazioni rimesse.
+Non vanno lanciate da un PowerShell avviato con `-WindowStyle Hidden`: Windows applica quel "nascosto" alla prima finestra che
+lo script riposiziona (`SetWindowPlacement`), cioè a quella di prova, e la mod ignora una finestra nascosta.
 - `Test-Basics.ps1`: pannello, contenuto a destra, colonna in cima alla finestra con l'intestazione dal suo
   bordo, riga del titolo nascosta (isola salita, contenuto subito sotto, barra degli indirizzi in cima e
   allineata ai pulsanti della colonna, casella di ricerca prima dei pulsanti della finestra), zona di
@@ -951,7 +961,8 @@ delle applicazioni; `dev-windows.txt` (`Enter-VtIsolation` del TestKit) tiene fe
   quelle native, selezione, "+", "X", ridimensionamento, spegnimento (intestazione di nuovo a tutta larghezza)
   e riaccensione; niente ricerca nel pannello; pulsanti della finestra nostri (alti quanto la barra degli
   indirizzi, quelli di DWM nascosti, primi nell'ordine Z, riduci/ingrandisci/chiudi su tutta la riga, chiudi rosso
-  con il comando di prova `caption hover 2`, di nuovo quelli di DWM spegnendo) (36 controlli). Chi riceve il mouse
+  con il comando di prova `caption hover 2`, dalla cima dello schermo con la finestra ingrandita, di nuovo quelli di DWM
+  spegnendo) (37 controlli). Chi riceve il mouse
   in un punto si guarda solo tra le figlie della finestra di prova (`Get-ChildAt` del TestKit: ordine Z, visibilità,
   rettangolo e regione): con `WindowFromPoint` una finestra dell'utente in primo piano sopra quella di prova
   falsava i controlli (da un processo in secondo piano non la si porta sopra);
@@ -977,6 +988,12 @@ delle applicazioni; `dev-windows.txt` (`Enter-VtIsolation` del TestKit) tiene fe
   `color` di `mod-command.txt`, il sottomenu vero lo prova `Test-Mouse.ps1`;
 - `Test-ForcedClose.ps1`: Esplora file di prova terminato a forza tre volte, la finestra deve tornare
   nella sessione con tutte le schede;
+- `Test-Discovery.ps1`: come la mod trova le finestre, quelle già aperte e quelle nuove, e come esce da un processo
+  rimasto senza finestre; con `-NoUia` come se UI Automation non rispondesse (`nouia` in `dev-mod.txt`);
+- `Test-TabOrder.ps1` (circa 3 minuti): quante volte la tray legge la barra delle schede della finestra di prova, con la mod
+  e senza, a PC fermo e in uso (le finestre dell'utente, isolate, sono senza la mod: la tray le legge ogni 20-30 s);
+- `Test-CloseRace.ps1`: finestre con più schede che diventano attive mentre si chiudono; con `-NoMod` si vede il difetto
+  di Windows;
 - `Test-Header.ps1`: barre del colore della barra del titolo, più la zona vetro (19 controlli). Per la zona
   vetro, il margine sinistro del contenuto salito deve avere lo stesso colore in cima e più in basso, anche da
   ingrandita e dopo il ripristino; `PrintWindow` vede la fascia (`#393939` con la zona di Esplora file). Spente le
@@ -1110,6 +1127,12 @@ delle applicazioni; `dev-windows.txt` (`Enter-VtIsolation` del TestKit) tiene fe
 
   Le altre prove delle schede verticali spengono la barra (`[NavBar] Enabled=0`), così la loro geometria
   resta quella che controllano.
+
+**Prove con il mouse vero da Desktop remoto (2026-12-28).** Il client rimanda indietro ogni posizione del puntatore: per un
+attimo il cursore torna al passo di prima, e la guardia "l'utente ha mosso il mouse" fermava la prova. Ora il TestKit ricorda le
+posizioni mandate negli ultimi 2 s (`Test-OwnCursor`) e si ferma solo se il puntatore è altrove. La finestra di prova si porta
+davanti con un `SendInput` vuoto prima di `SetForegroundWindow` (`Set-TestForeground`), altrimenti Windows può rifiutare. Le
+prove dei gruppi mettono da sé `HoverOpen=0`: con l'opzione accesa dall'utente si aprivano elenchi non richiesti.
 
 ## Stato
 
@@ -1676,7 +1699,8 @@ usa i colori pubblicati dalla mod finché è accesa), la tray scrive `tray-exite
 `ModSettings::Load` lo vede (la mod osserva la cartella; il file entra anche in `FileStamp`) e mette schede verticali e
 barra delle cartelle spente, senza scrivere niente in settings.ini (la mod vi salva solo larghezza e stato compresso):
 `Apply` le spegne come dal menu, e anche le finestre aperte dopo restano normali. I colori restano in memoria
-(`Disable` non li cancella) e tornano con la colonna. All'avvio la tray cancella il file e la mod si riaccende. Un
+(`Disable` non li cancella) e tornano con la colonna. All'avvio la tray cancella il file e la mod si riaccende (dalla
+1.8.0 solo se è la sua: vedi "Aggiornamenti"). Un
 crash della tray o la fine della sessione di Windows non lo scrivono (solo "Esci" e `--exit`, che usano anche gli
 installer: disinstallando, le finestre tornano subito normali; tolto il messaggio "restano fino al riavvio"). Per
 la compilazione e le prove `--exit --keep-mods` esce senza file. Prova: scratchpad `media\xpx-exit-test.ps1` nella
@@ -1728,6 +1752,140 @@ esce; processo vivo), più le prove di prima (15/15 e 6/6). Per rimuovere tutto:
 chiudere la tray, riavviare Esplora file, togliere "Avvia con Windows", cancellare
 `%LOCALAPPDATA%\VTabsExplorer` e la cartella del progetto. Su disco Esplora file non viene mai modificato.
 
+## Aggiornamenti (dalla 1.8.0)
+
+Richiesta dell'utente: "il meccanismo di controllo aggiornamenti all avvio con eventuale finestra di prompt se aggiornare
+ora o in seguito", per tutte e due le app. `Updater.*` e `UpdateDialog.*` sono gli stessi file nei due repository (qui in
+`src`): cambiandoli, vanno copiati nell'altro. Come funziona è in
+[ARCHITECTURE.md](ARCHITECTURE.md#updates-updatercpp-updatedialogcpp). Qui i perché.
+
+- **La firma.** Un'app che scarica ed esegue file deve sapere chi li ha fatti, e "sta sul nostro GitHub" non basta: chi
+  entrasse nell'account pubblicherebbe un installer qualunque, e le app lo proporrebbero a tutti. Perciò `update.txt` è
+  firmato con una chiave ("VTabs update signing") che sta solo nell'archivio chiavi di Windows del PC che pubblica. Persa la
+  chiave, le app installate non accettano più niente, e serve una versione scaricata a mano con una chiave nuova: conviene
+  tenerne una copia cifrata.
+- **Niente dopo la firma.** `CryptStringToBinaryA` ignora quello che segue il Base64: con una riga aggiunta in fondo il file
+  passava ancora. Trovato dal test; ora la firma deve essere lunga esattamente 88 caratteri.
+- **WinHTTP asincrono.** Con una richiesta sincrona, per annullare bisognerebbe chiuderla da un altro thread, cosa che la
+  documentazione vieta. Così "Esci" e "Annulla" non aspettano mai la rete (nel test 0,1-0,3 s con un server che non risponde).
+- **La finestra sta davanti senza prendere la tastiera** (`HWND_TOPMOST` e subito `HWND_NOTOPMOST`, con `SWP_NOACTIVATE`): un
+  Invio dato mentre si scrive altrove non deve avviare un aggiornamento. Durante lo scaricamento Invio non annulla. Vive su un
+  thread suo, così quello dell'aggiornamento non resta con finestre nascoste senza leggere messaggi.
+- **L'installer con `/UPDATE=1` non riscrive le opzioni.** Una reinstallazione silenziosa riaccenderebbe schede verticali, barra delle cartelle e avvio
+  con Windows anche a chi li ha spenti.
+- **O tutto o niente.** Con l'eseguibile occupato (un antivirus che lo legge) l'installer copiava la mod nuova, poi falliva
+  sull'eseguibile e si fermava: exe vecchio e mod nuova. Ora prima di copiare aspetta che la tray sia uscita e che tutti e due
+  si possano sostituire; se in 2 minuti non succede non tocca niente, e riparte la versione di prima (`DeinitializeSetup`,
+  `--update-failed`).
+- **La tray che ci mette tanto a uscire.** Quella nuova partiva, trovava il mutex ancora occupato e si chiudeva: alla fine
+  non ne restava nessuna. Avviata dall'installer (`--updated`, `--update-failed`) ora aspetta che l'altra finisca.
+- **La mod vecchia che restava.** L'aggiornamento dura circa un secondo, meno di quanto può metterci la mod a uscire. La tray
+  nuova cancellava `tray-exited.txt`, la mod vecchia si riaccendeva, e contava come "già presente" perché si guardava solo il
+  nome della DLL. Il primo test non se n'era accorto: le due versioni avevano la stessa DLL. Ora la tray confronta il percorso
+  (la cartella in `runtime\` dipende da data e dimensione del file), aspetta che l'altra esca e mette la sua. Il test dà alla
+  versione vecchia una DLL con un'altra data. Vale anche passando dalla copia installata alla build, e viceversa.
+  Se dopo 30 s la mod vecchia è ancora lì non può uscire (vedi "La mod che non riusciva a uscire"): torna al lavoro lei, e un
+  avviso chiede di riavviare il PC o Esplora file. L'attesa è di 75 s se non lavora in nessuna finestra, perché allora fino
+  alla 1.7.0 guarda il file una volta al minuto.
+  Alla partenza la tray segna subito quali finestre sono già aperte: i 1,5 s che una finestra nuova deve aspettare prima di
+  ricevere la mod contavano dal primo controllo, e la colonna tornava 3 s più tardi del necessario.
+- **La mod che non vedeva "Esci"** se in quel momento aspettava la prima finestra: la notifica della cartella partiva dopo, e il
+  file già scritto non lo guardava nessuno. Ora le impostazioni si rileggono al primo giro. Le mod fino alla 1.7.0 hanno ancora
+  il difetto, quindi la tray ripete il segnale ogni 3 s finché non escono.
+- **"Annulla" un attimo prima dell'installer.** Fra il controllo del file e l'avvio dell'installer un clic su "Annulla" non
+  contava più, e l'aggiornamento partiva lo stesso. Ora decide chi arriva prima (`m_turn`): o si annulla, o la finestra dice
+  che sta installando e il pulsante non c'è più.
+- **Testo di Windows ingrandito** (Impostazioni > Accessibilità): la finestra usa quella dimensione, e i pulsanti crescono con
+  il testo. Provata fino al 225%.
+- **L'intestazione delle notifiche** è la `FileDescription` dell'eseguibile: era una frase in italiano, e la vedevano tutti.
+  Ora è il nome dell'app.
+- **Microsoft Defender.** Una build di VTabsNotepad 1.4.0, pulita alla scansione a mano, girava da un'ora e mezza. Appena un
+  installer l'ha scritta in una cartella nuova, il servizio online di Defender l'ha segnalata
+  (`Trojan:Win32/Bearfoos.A!ml`): tray chiusa, eseguibile in quarantena, anche quello in `build\bin`, e "Avvia con Windows"
+  tolto. È un falso positivo, ma chi avesse aggiornato sarebbe rimasto senza app. Il profilo insospettisce, ed è anche
+  quello di questa app: un programma non firmato che entra in un altro processo, parte con Windows, scarica un file e lo
+  esegue.
+  Da allora l'eseguibile dice chi l'ha fatto e dove sta il codice (`CompanyName` e `Comments` nel `.rc`), ed è compilato
+  con Control Flow Guard e CET, che a un programma che legge dalla rete servono comunque. Ricompilato così, installato e in
+  uso, non è più stato segnalato. Non è una garanzia: il giudizio è di un modello automatico, e vale per quel file. Il
+  rimedio vero è la firma digitale; se succede ancora, si segnala il file a Microsoft come falso positivo. Mai invece
+  mettere esclusioni in Defender, nascondere quello che l'app fa o ricompilare finché passa.
+
+Trappole trovate scrivendo le prove: UI Automation da PowerShell vede i controlli Win32 della finestra come riquadri senza
+tipo (quella nativa li vede giusti); `EnumWindows` non elenca le finestre delle notifiche (`Windows.UI.Core.CoreWindow` di
+ShellExperienceHost), `FindWindowEx` sì; `BM_CLICK` a una finestra non attiva può andare perso.
+
+**Pubblicare una versione**: numero in `CMakeLists.txt`, `.rc` e `.iss`; `build.ps1`; installer con ISCC; `Test-Update.ps1`;
+`tools\New-UpdateFile.ps1 -NotesEn … -NotesIt …`; quell'installer installato e in uso, e intanto `tools\Watch-Defender.ps1`
+(40 minuti senza segnalazioni: la scansione a mano non basta); release in bozza con l'installer e `update.txt`, poi
+pubblicata come ultima. Senza `update.txt` le app installate non vedono la versione.
+
+## Esplora file che cade chiudendo più finestre (dalla 1.8.0)
+
+Durante le prove della 1.8.0 l'explorer.exe dell'utente è caduto mentre il kit chiudeva quattro finestre di prova tutte insieme
+(violazione di accesso in `explorerframe.dll`, offset 0xB8615). Dal dump e dal disassemblato, con i simboli pubblici:
+
+- `CExplorerFrame::v_WndProc+0x405`, il ramo di `WM_ACTIVATE`, scorre l'elenco delle schede della finestra (da `this+0x3678` a
+  `+0x3680`, elementi di 0x28 byte) e manda a ognuna il messaggio 0x422, senza controllare che ci sia ancora;
+- sotto, sullo stesso stack, c'è `WM_CLOSE` → `CExplorerFrame::_OnClose`, che sta distruggendo le schede una per una;
+- in mezzo la finestra è diventata attiva, perché quella che le stava davanti si era appena chiusa: una scheda dell'elenco è già
+  nulla.
+
+È un difetto di Windows: senza la mod, `Test-CloseRace.ps1 -NoMod` (cinque schede, chiusura mentre la finestra va avanti e
+indietro) fa cadere l'explorer.exe di prova quasi a ogni giro, 8 su 8 la prima volta. Con la mod non protetta 4 su 6. Ora
+`WindowLayout` non passa `WM_ACTIVATE` a una finestra che è dentro il suo `WM_CLOSE` (`t_closing`): 0 su 10, e la finestra si chiude
+come sempre. Nell'uso normale serve che la finestra abbia più schede e diventi attiva proprio in quell'istante: raro, ma quando
+succede si chiudono tutte le finestre e riparte la barra delle applicazioni.
+
+Per le prove: `Close-TestWindows` ora chiude una finestra alla volta. `tools\stackdump` teneva fermo il thread anche mentre
+scaricava i simboli: lanciato su un explorer.exe in uso, ha bloccato il desktop per qualche minuto. Ora copia registri e stack, fa
+ripartire il thread e cerca i simboli dopo.
+
+## La mod che non riusciva a uscire (dalla 1.8.0)
+
+Provando l'aggiornamento dalla vera 1.7.0, la mod vecchia non usciva più da un explorer.exe aperto da ore. Per la zona vetro
+`Glass.cpp` agganciava le importazioni di `ExplorerFrame.dll` e anche quelle di `ieframe.dll`, che però va e viene: la carica
+una vista, ed Esplora file la scarica quando non serve più. La voce agganciata spariva con lei, `glass::Uninstall` non la
+ritrovava, e la mod rinunciava a uscire a ogni tentativo. Succede dalla 1.5.0, la prima che si scarica, sia con "Esci" sia con un
+aggiornamento.
+
+Ora l'aggancio è solo in `ExplorerFrame.dll`, da cui passano le finestre di Esplora file, e per ogni modulo in cui la mod
+sostituisce qualcosa (anche quelli delle vtable, `PatchedEntry` in `Discovery.cpp`) tiene un riferimento: finché c'è lei, non si
+può scaricare. Chi ha già la mod bloccata deve riavviare il PC o Esplora file una volta: la tray se ne accorge in 30 s e lo dice.
+
+## L'accessibilità di Windows che smette di rispondere (dalla 1.8.0)
+
+Stessa prova, altra sorpresa: nella finestra dell'utente la mod nuova non trovava la barra delle schede. UI Automation non
+restituiva niente nemmeno a uno strumento esterno, e l'explorer.exe occupava 1.024 MB (570 dopo il riavvio). In un'istantanea
+della memoria c'erano 245.867 oggetti `UiaNode` mai liberati.
+
+**La causa** è in `UIAutomationCore.dll` (7.2.26100.8875; dal disassemblato, con i simboli pubblici). Ogni thread che risponde
+a UI Automation tiene un contatore e il cookie di un oggetto (`ComInvokerMarshalingTarget`) nella Global Interface Table. Se la
+prima registrazione, da 0 a 1, non riesce, il contatore non torna indietro: resta almeno 1, con un cookie che non vale niente.
+Da lì in poi la finestra non risponde più a nessuno, per sempre, e ogni domanda lascia in memoria i suoi nodi. Succede di rado, e a
+forza di tentativi non si riproduce.
+
+**Le conseguenze per l'app**: la tray perdeva l'ordine visivo delle schede, e dopo un aggiornamento le finestre già aperte
+restavano senza colonna. In più le nostre domande periodiche facevano crescere la memoria di Esplora file: l'ordine delle schede
+ogni 20 s, cercato in tutta la finestra quando nell'isola non si trovava, e "Torna su" fino a 5 volte al secondo.
+
+**I rimedi**, dato che il difetto non si può correggere da fuori:
+- **poche domande.** La mod mette sulla finestra un numero (`kTabsVersionProp`) che cambia quando una scheda compare, sparisce o
+  cambia posto, e la tray rilegge l'ordine solo allora. Così uno spostamento entra nella sessione in meno di un secondo invece
+  che in 20. Senza la mod si rilegge ogni 20 s, ma solo se intanto l'utente ha toccato mouse o tastiera;
+- **sempre meno, se non risponde**: subito, poi dopo 2, 5 e 20 s, 1, 5 e 30 minuti; e mai più in tutta la finestra, se in questa
+  versione di Windows le schede si sono già viste nell'isola. "Torna su", dopo 5 tentativi, aspetta fino a 10 s fra uno e l'altro;
+- **ricerca con il layout** (`ProbeLayout`). La mod aggancia `MeasureOverride` di `TabView` (la stessa vtable di
+  `OnApplyTemplate`) e toglie per un istante 2 DIP alla larghezza dell'isola: XAML rimisura, e la barra si presenta. Con 1 px al
+  125% non succede niente, perché sotto 1 DIP circa XAML non rimisura. La barra si consegna alla mod solo quando l'isola è
+  tornata della sua larghezza: partendo dalla misura provvisoria, nel Blocco note la mod la prendeva per una scelta
+  dell'app e ci costruiva sopra tutto il layout.
+
+**Prove**: per rifare il guasto, uno strumento a parte (non nel repository) scrive nel thread di una finestra di prova il
+contatore sbagliato e un cookie morto: gli stessi sintomi, e la colonna torna, anche con la finestra ingrandita o ridotta a icona.
+Nel repository ci sono `Test-Discovery.ps1 -NoUia` e `Test-TabOrder.ps1`: con la mod nessuna lettura in un minuto di uso, una sola
+dopo uno spostamento; senza, nessuna a PC fermo e 2 o 3 al minuto in uso.
+
 ## Lingua dei testi (dalla 1.1.0)
 
 I testi per l'utente (menu e avvisi della tray, menu "Colore scheda" e nomi dei colori, menu dei gruppi, riquadro
@@ -1740,7 +1898,6 @@ sceglie la lingua allo stesso modo (Inno Setup, `ShowLanguageDialog=no`).
 
 Le prove cercano i testi dell'interfaccia (della mod e di Windows: menu, riquadro del nome, "Altre cartelle",
 "Questo PC") con `Ui 'inglese' 'italiano'` del TestKit, che segue la lingua di Windows come `Tr()`. Le righe del
-registro che le prove leggono sono sempre in italiano. Dalla 1.4.0 `Test-NavGroups.ps1` passa anche con Windows in
-inglese; le altre prove di Esplora file possono avere ancora qualche nome italiano.
+registro che le prove leggono sono sempre in italiano. Dalla 1.8.0 passano tutte anche con Windows in inglese.
 
 Non affiliato a Microsoft.

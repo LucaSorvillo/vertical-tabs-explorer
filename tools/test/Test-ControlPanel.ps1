@@ -123,6 +123,7 @@ $userPlacement = Get-UserPlacement
 if (-not $userPlacement) { $userPlacement = New-Placement 1 200 150 1200 800 }
 
 try {
+    Use-BuildTray
     Close-TestWindows
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
     $folders | ForEach-Object { New-Item -ItemType Directory -Force (Join-Path $T $_) | Out-Null }
@@ -318,7 +319,7 @@ finally {
     Remove-Item -LiteralPath $devControlPanel, $devMerge, $XpxDevFilter, $XpxDevSession, $XpxDevClosed -ErrorAction SilentlyContinue
     if ($settingsBefore) { [IO.File]::WriteAllBytes($settingsFile, $settingsBefore) }
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
-    Start-Tray
+    Start-UserTray
     Check 'Finestre dell''utente non toccate, nessuna del Pannello rimasta' ((Get-UserWindowCount) -eq $userWindows -and (Get-UserTabCount) -eq $userTabs -and [XpxControlPanel]::Frames().Count -eq 0) ("finestre {0}, schede {1}" -f (Get-UserWindowCount), (Get-UserTabCount))
 }
 

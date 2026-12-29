@@ -34,7 +34,7 @@ function Get-HeaderParts([int64]$Main) {
     [IO.File]::WriteAllText((Join-Path $XpxData 'dump-tree.txt'), ('{0:x}' -f $Main), [Text.Encoding]::ASCII)
     $script:dumpLine = $null
     Wait-Until { $script:dumpLine = ModLines $before | Where-Object { $_ -match 'Albero visuale esportato' } | Select-Object -First 1; [bool]$script:dumpLine } 10000 | Out-Null
-    if (-not ($script:dumpLine -match ': (.+\.txt)$')) { return $null }
+    if (-not ($script:dumpLine -match '\): (.+\.txt)$')) { return $null }
     $lines = Get-Content $Matches[1] -Encoding UTF8
     Remove-Item -LiteralPath $Matches[1] -ErrorAction SilentlyContinue
     $out = [ordered]@{}
@@ -127,6 +127,7 @@ $userTabs = Get-UserTabCount
 $T = $XpxTestRoot
 $sepPid = 0
 try {
+    Use-BuildTray
     Enter-VtIsolation # le finestre dell'utente restano come sono per tutta la prova
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
     'A', 'B', 'C' | ForEach-Object { New-Item -ItemType Directory -Force (Join-Path $T $_) | Out-Null }
@@ -138,7 +139,7 @@ try {
     Set-XpxOption 'VerticalTabs' 'Enabled' '1'
     Set-XpxOption 'NavBar' 'Enabled' '0' # la barra delle cartelle ha la sua prova (Test-NavBar): qui senza
     Start-Tray
-    Wait-Until { (Get-XpxLog 3) -match 'Modalità prova' } 6000 | Out-Null
+    Wait-Until { Test-DevTray } 6000 | Out-Null
 
     $logStart = LogCount
     Start-Process explorer.exe -ArgumentList "/separate,`"$(Join-Path $T 'A')`""
@@ -227,25 +228,27 @@ try {
     else { Check '"Questo PC": scheda A trovata' $false }
 
     $root = $XAE::FromHandle([IntPtr](Get-HeaderIsland $w))
-    $more = $root.FindAll($XTS::Descendants, [Windows.Automation.Condition]::TrueCondition) |
-        Where-Object { $_.Current.Name -eq 'Altre opzioni' } | Select-Object -First 1
+    $more = $root.FindFirst($XTS::Descendants, (New-Object Windows.Automation.PropertyCondition($XAE::AutomationIdProperty, 'MoreButton')))
     if ($more) {
         $pattern = $null
         $expand = $more.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)
-        if ($expand) { $pattern.Expand() } else { $more.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
-        Start-Sleep -Milliseconds 1200
+        # "Seleziona tutto" c'è sempre nel menu "Altre opzioni" (finestra a sé del processo di prova). Il menu si chiude da solo se
+        # intanto si clicca altrove o un'altra finestra passa davanti: allora si riapre.
+        $item = $null
+        for ($attempt = 1; $attempt -le 3 -and -not $item; $attempt++) {
+            if ($expand) { $pattern.Expand() } else { $more.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+            Start-Sleep -Milliseconds 1200
+            foreach ($top in $XAE::RootElement.FindAll($XTS::Children, (New-Object Windows.Automation.PropertyCondition($XAE::ProcessIdProperty, [int]$sepPid)))) {
+                $item = $top.FindFirst($XTS::Descendants, (New-Object Windows.Automation.PropertyCondition($XAE::NameProperty, (Ui 'Select all' 'Seleziona tutto'))))
+                if ($item) { break }
+            }
+        }
         $c = Get-HeaderColors $w
         Check 'menu "Altre opzioni" aperto: la barra dei comandi resta trasparente' (Test-Unified $c) (Format-Colors $c)
         # Con la colonna in cima l'intestazione comincia dal suo bordo: il menu (una finestra a sé) deve comparire
         # sotto il suo pulsante, non spostato della larghezza della colonna
         $btn = $more.Current.BoundingRectangle
         $ir = New-Object HdrKit+RECT; [void][HdrKit]::GetWindowRect([IntPtr](Get-HeaderIsland $w), [ref]$ir)
-        # "Seleziona tutto" c'è sempre nel menu "Altre opzioni" (finestra a sé del processo di prova)
-        $item = $null
-        foreach ($top in $XAE::RootElement.FindAll($XTS::Children, (New-Object Windows.Automation.PropertyCondition($XAE::ProcessIdProperty, [int]$sepPid)))) {
-            $item = $top.FindFirst($XTS::Descendants, (New-Object Windows.Automation.PropertyCondition($XAE::NameProperty, 'Seleziona tutto')))
-            if ($item) { break }
-        }
         if ($item) {
             $mr = $item.Current.BoundingRectangle
             Check '  il menu compare sotto il suo pulsante, dentro l''intestazione' ($mr.X -ge $ir.Left -and $mr.X -le $btn.X + $btn.Width -and $mr.Y -ge $btn.Y + $btn.Height - 8 -and $mr.Y -le $btn.Y + $btn.Height + 500) "pulsante $([int]$btn.X),$([int]$btn.Y) $([int]$btn.Width)x$([int]$btn.Height); ""Seleziona tutto"" a $([int]$mr.X),$([int]$mr.Y); intestazione da x=$($ir.Left)"
@@ -274,7 +277,7 @@ finally {
     Remove-Item -LiteralPath $XpxDevFilter, (Join-Path $XpxData 'mod-command.txt'), (Join-Path $XpxData 'dump-tree.txt') -ErrorAction SilentlyContinue
     [IO.File]::WriteAllBytes($settingsFile, $settingsBefore)
     Exit-VtIsolation
-    Stop-Tray; Start-Tray
+    Stop-Tray; Start-UserTray
     $shellOk = [bool](Get-Process -Id $shellPid -ErrorAction SilentlyContinue)
     "--- processo della barra intatto: $shellOk; errori: $script:fails"
     "processi explorer: " + ((Get-Process explorer | ForEach-Object { "$($_.Id)" }) -join ', ') + " (barra: $shellPid); finestre dell'utente invariate: " + ((Get-UserWindowCount) -eq $userWindows -and (Get-UserTabCount) -eq $userTabs)

@@ -301,7 +301,7 @@ namespace xpx::mod
         // Solo sviluppo: dev-mod.txt nella cartella dei dati spegne pezzi della mod alla sua partenza (per isolare un
         // problema in un explorer.exe di prova): "noglass" niente aggancio della zona vetro, "nodiscovery" nessuna finestra
         // cercata (la mod resta caricata ma non fa nulla), "noprobe" solo le finestre nuove (OnApplyTemplate), nessuna
-        // ricerca UI Automation di quelle già aperte.
+        // ricerca di quelle già aperte, "nouia" le finestre già aperte si cercano solo con il layout.
         bool DevSwitchImpl(const char* name)
         {
             static const std::string text = [] {
@@ -489,7 +489,12 @@ namespace xpx::mod
             {
                 XPX_MLOG(L"Ricerca delle finestre: agganci non installati dopo 5 tentativi, si riprova ogni minuto.");
             }
-            Sleep(!tried ? (GetTickCount64() - started < 60'000 ? 250 : 1000) : (failures < 5 ? 5'000 : 60'000));
+            // (un secondo alla volta: con "Esci", o quando arriva un'altra versione, si esce subito)
+            const DWORD pause = !tried ? (GetTickCount64() - started < 60'000 ? 250 : 1000) : (failures < 5 ? 5'000 : 60'000);
+            for (DWORD waited = 0; waited < pause && !lifetime::Unloading() && !ModSettings::Load().trayExited; waited += 1000)
+            {
+                Sleep(std::min<DWORD>(pause - waited, 1000));
+            }
         }
         XPX_MLOG(L"Ricerca delle finestre pronta in %llu ms.", GetTickCount64() - started);
         // Le finestre già aperte non applicheranno più il modello della barra: le si cerca subito.
@@ -591,7 +596,8 @@ namespace xpx::mod
                 continue;
             }
             // Una finestra appena comparsa la trova da sé l'aggancio a OnApplyTemplate: la ricerca serve a quelle già
-            // aperte quando è arrivata la mod (e come rete di sicurezza), al più ogni 2 s e 10 volte per finestra.
+            // aperte quando è arrivata la mod (e come rete di sicurezza), al più ogni 2 s e 10 volte per finestra. Se UI
+            // Automation non risponde si passa dal layout; per quello una finestra ridotta a icona deve prima tornare aperta.
             ProbeState& state = m_probes[window];
             if (!state.first)
             {
@@ -601,11 +607,20 @@ namespace xpx::mod
             {
                 continue;
             }
+            const bool iconic = IsIconic(window) != FALSE;
+            if (iconic && state.attempts > 0)
+            {
+                continue;
+            }
             state.last = tick;
             ++state.attempts;
-            const bool found = discovery::Probe(window);
+            const bool found = !DevSwitch("nouia") && discovery::Probe(window);
+            const bool byLayout = !found && !iconic && discovery::ProbeLayout(window);
             XPX_MLOG(L"Ricerca della barra delle schede nella finestra %llx (tentativo %d): %s.", reinterpret_cast<uintptr_t>(window), state.attempts,
-                     found ? L"trovata" : L"non trovata");
+                     found      ? L"trovata"
+                     : byLayout ? L"trovata con il layout (UI Automation non risponde)"
+                     : iconic   ? L"non trovata (ridotta a icona)"
+                                : L"non trovata");
         }
     }
 
@@ -989,7 +1004,6 @@ namespace xpx::mod
 
     bool ModCore::BackgroundLoop()
     {
-        ULONGLONG stamp = ModSettings::FileStamp();
         // Ci si sveglia quando cambia qualcosa nella cartella dei dati (impostazioni, elenco e comandi dei
         // test; i log stanno in una sottocartella, non osservata) o in quella dei colori: a riposo nessun
         // costo. Ogni 5 s un controllo comunque, per sicurezza.
@@ -1003,18 +1017,13 @@ namespace xpx::mod
         {
             XPX_MLOG(L"Notifiche della cartella dei dati non disponibili (%lu): controllo ogni secondo.", GetLastError());
         }
-        if (!CurrentSettings().trayExited)
-        {
-            DeliverPendingColors();
-        }
-        bool first = true;
+        // Al primo giro, subito, si rileggono comunque: mentre si aspettava la prima finestra (StartDiscovery) la tray può essere
+        // stata chiusa, o un'opzione cambiata.
+        bool reload = true;
+        ULONGLONG stamp = 0;
         for (;;)
         {
-            if (first)
-            {
-                first = false; // (subito: la tray può essere già stata chiusa mentre si cercavano le finestre)
-            }
-            else if (watching)
+            if (!reload && watching)
             {
                 const DWORD result = WaitForMultipleObjects(2, changes, FALSE, 5000);
                 if (result == WAIT_OBJECT_0 || result == WAIT_OBJECT_0 + 1)
@@ -1023,13 +1032,14 @@ namespace xpx::mod
                     Sleep(60); // le scritture arrivano a raffiche
                 }
             }
-            else
+            else if (!reload)
             {
                 Sleep(1000);
             }
             const ULONGLONG current = ModSettings::FileStamp();
-            if (current != stamp)
+            if (reload || current != stamp)
             {
+                reload = false;
                 stamp = current;
                 const ModSettings loaded = ModSettings::Load();
                 SetVerbose(loaded.verboseLog);

@@ -13,9 +13,9 @@ namespace xpx
     {
         // Ogni mezzo secondo un controllo locale, che non disturba Esplora file e costa microsecondi:
         // finestre, schede (finestre ShellTabWindowClass) e loro titoli, nell'ordine Z. Se qualcosa cambia
-        // (finestra aperta o chiusa, scheda nuova o chiusa, cambio di cartella o di scheda attiva) si
+        // (finestra aperta o chiusa, scheda nuova o chiusa, spostata nel pannello, cambio di cartella o di scheda attiva) si
         // rileggono le schede con le chiamate a Esplora file; altrimenti si aggiornano solo le posizioni.
-        // In più una rilettura completa ogni tanto, per ciò che non cambia i titoli (schede riordinate).
+        // In più una rilettura completa ogni tanto, per ciò che da fuori non si vede (senza la mod, le schede riordinate).
         constexpr DWORD kLocalCheckMs = 500;
         constexpr ULONGLONG kPollMs = 30000;
 
@@ -37,6 +37,7 @@ namespace xpx
                     continue;
                 }
                 state.emplace_back(window, title(window));
+                state.emplace_back(window, std::to_wstring(reinterpret_cast<uintptr_t>(GetPropW(window, kTabsVersionProp))));
                 for (HWND tab = FindWindowExW(window, nullptr, L"ShellTabWindowClass", nullptr); tab;
                      tab = FindWindowExW(window, tab, L"ShellTabWindowClass", nullptr))
                 {
@@ -512,10 +513,13 @@ namespace xpx
                     }
                     Tick();
                     // Finestre velate già considerate e non ripristinate (es. aperte con altre finestre già
-                    // aperte): tornano subito visibili.
+                    // aperte): tornano subito visibili. Non quelle da portare in una scheda: il velo può segnalarne una
+                    // proprio durante questo giro, cominciato perché qui la si era vista per primi. Se ne occupa il prossimo,
+                    // che parte subito (senza il velo resterebbe una finestra).
                     for (HWND window : m_veil.Shown())
                     {
-                        if (std::find(m_considered.begin(), m_considered.end(), window) != m_considered.end())
+                        if (!m_veil.IsMergeCandidate(window) &&
+                            std::find(m_considered.begin(), m_considered.end(), window) != m_considered.end())
                         {
                             m_veil.Lift(window);
                         }
@@ -615,8 +619,8 @@ namespace xpx
         const bool armed = settings.restoreOnOpen && !m_session.Empty() && m_live.empty() && !m_ending && !grace;
         m_veil.Arm(armed, m_root.empty() ? std::wstring{} : DevArmPath());
         // Cartelle in una scheda; in modalità prova solo con dev-merge.txt (vedi Common.h).
-        const DevMerge devMerge = m_root.empty() ? DevMerge::On : DevMergeMode();
-        m_veil.SetMergeArmed(settings.openInTabs && !m_ending && devMerge != DevMerge::Off, devMerge == DevMerge::External);
+        const DevMerge devMerge = m_root.empty() ? DevMerge{ true } : DevMergeMode();
+        m_veil.SetMergeArmed(settings.openInTabs && !m_ending && devMerge.on, devMerge.external, devMerge.lateMs);
     }
 
     HWND Worker::MergeTarget(HWND exclude) const
@@ -725,6 +729,12 @@ namespace xpx
                 Sleep(20);
             }
             const bool closed = !IsWindow(window) || !IsWindowVisible(window);
+            if (closed)
+            {
+                // Se un controllo l'aveva già messa nella sessione (il velo l'ha segnalata tardi): non è una finestra chiusa
+                // dall'utente, non va tra quelle da riaprire.
+                std::erase_if(m_live, [window](Window const& live) { return live.hwnd == window; });
+            }
             m_veil.Lift(window);
             Log(L"Cartella aperta da un altro programma: in una scheda della finestra usata per ultima (%llu ms%s%s).", GetTickCount64() - start,
                 selection.empty() ? L"" : (selected ? L", con l'elemento selezionato" : L", selezione non riportata"),

@@ -11,6 +11,7 @@
 //   VTabsExplorer.exe --reopen-tab   riapre l'ultima scheda chiusa (come Ctrl+Maiusc+T)
 //   VTabsExplorer.exe --exit         chiude la tray in esecuzione (come "Esci": la mod si spegne nelle finestre aperte)
 //   VTabsExplorer.exe --exit --keep-mods  (compilazione, prove) chiude la tray lasciando la mod accesa
+//   VTabsExplorer.exe --updated, --update-failed  (installer) avvia la tray e dice com'è andato l'aggiornamento
 //   VTabsExplorer.exe --inject-pid N (sviluppo) inietta la mod delle schede verticali nell'explorer.exe N,
 //                                 mai in quello della barra delle applicazioni
 //
@@ -24,6 +25,7 @@
 #include "ModShared.h"
 #include "Settings.h"
 #include "TrayIcon.h"
+#include "Updater.h"
 #include "Worker.h"
 
 #include <shellapi.h>
@@ -60,36 +62,16 @@ namespace
         IdOpenInTabs,
         IdExitKeepMods, // --exit --keep-mods (non nel menu)
         IdNavBarHoverOpen,
+        IdUpdateNow,
+        IdCheckUpdates,
     };
     constexpr UINT kClosedWindowFirst = 1000; // righe di "Finestre chiuse di recente": questo più la posizione nell'elenco
     // Le finestre dell'ultimo menu mostrato (thread della tray): il clic su una riga vale per quella che si è letta.
     std::vector<xpx::Worker::ClosedWindow> g_closedMenu;
 
-    std::wstring TrayExitedPath()
-    {
-        return xpx::DataDirectory() + L"\\" + xpx::kTrayExitedFile;
-    }
-
-    // "Esci": la mod si spegne in tutte le finestre di Esplora file aperte (le rilegge da sola: vede comparire il file), come
-    // se le funzioni fossero spente dal menu; le impostazioni restano quelle scelte. Si riaccende quando la tray riparte.
-    void SignalModsOff()
-    {
-        const HANDLE file = CreateFileW(TrayExitedPath().c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS,
-                                        FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file == INVALID_HANDLE_VALUE)
-        {
-            xpx::Log(L"Esci: segnale per la mod non scritto (%lu): la mod resta accesa fino al riavvio di Esplora file.", GetLastError());
-            return;
-        }
-        static const char kText[] = "VTabsExplorer closed with Exit: the mod is off until the tray starts again.\r\n";
-        DWORD written = 0;
-        WriteFile(file, kText, sizeof(kText) - 1, &written, nullptr);
-        CloseHandle(file);
-        xpx::Log(L"Esci: la mod si spegne nelle finestre di Esplora file aperte.");
-    }
-
     xpx::Worker g_worker;
     xpx::ModManager g_mods;
+    vtupdate::Updater g_updater;
     UINT g_taskbarCreatedMsg = 0;
     HICON g_icon = nullptr;
     HWND g_trayWindow = nullptr;
@@ -171,13 +153,13 @@ namespace
     }
 
     // Fumetto della tray (avvisi importanti, es. schede verticali sospese).
-    void ShowNotice(HWND hwnd, std::wstring const& text)
+    void ShowNotice(HWND hwnd, std::wstring const& text, DWORD icon = NIIF_WARNING)
     {
         NOTIFYICONDATAW data{ sizeof(data) };
         data.hWnd = hwnd;
         data.uID = 1;
         data.uFlags = NIF_INFO;
-        data.dwInfoFlags = NIIF_WARNING;
+        data.dwInfoFlags = icon;
         wcscpy_s(data.szInfoTitle, xpx::kAppName);
         wcsncpy_s(data.szInfo, text.c_str(), _TRUNCATE);
         Shell_NotifyIconW(NIM_MODIFY, &data);
@@ -282,6 +264,11 @@ namespace
         const auto status = g_worker.GetStatus();
 
         HMENU menu = CreatePopupMenu();
+        if (const std::wstring version = g_updater.Available(); !version.empty())
+        {
+            AppendMenuW(menu, MF_STRING, IdUpdateNow, (xpx::Tr(L"Update to version ", L"Aggiorna alla versione ") + version + L"\x2026").c_str());
+            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        }
         const std::wstring saved = status.savedWindows ? (status.liveWindows ? xpx::Tr(L"Current session: ", L"Sessione attuale: ")
                                                                              : xpx::Tr(L"Last session: ", L"Ultima sessione: ")) +
                                                              Count(status.savedWindows, status.savedTabs)
@@ -319,6 +306,11 @@ namespace
                     IdNavBarHoverOpen, xpx::Tr(L"      Open groups on mouse hover, without clicking", L"      Apri i gruppi al passaggio del mouse, senza clic"));
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING | (IsAutostartEnabled() ? MF_CHECKED : 0), IdAutostart, xpx::Tr(L"Start with Windows", L"Avvia con Windows"));
+        if (g_updater.Active())
+        {
+            AppendMenuW(menu, MF_STRING | (settings.checkUpdates ? MF_CHECKED : 0), IdCheckUpdates,
+                        xpx::Tr(L"Check for updates at startup", L"Controlla gli aggiornamenti all'avvio"));
+        }
         AppendMenuW(menu, MF_STRING, IdOpenData, xpx::Tr(L"Open settings and log folder", L"Apri cartella impostazioni e log"));
         if (IsDevModeActive())
         {
@@ -395,6 +387,15 @@ namespace
             break;
         case IdAutostart:
             SetAutostart(!IsAutostartEnabled());
+            break;
+        case IdUpdateNow:
+            g_updater.ShowPrompt();
+            break;
+        case IdCheckUpdates:
+            settings.checkUpdates = !settings.checkUpdates;
+            settings.Save();
+            xpx::Log(L"Controllo degli aggiornamenti all'avvio: %s.", settings.checkUpdates ? L"sì" : L"no");
+            g_updater.SetEnabled(settings.checkUpdates);
             break;
         case IdOpenData:
             ShellExecuteW(hwnd, L"open", xpx::DataDirectory().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -570,6 +571,25 @@ namespace
         LocalFree(args);
         return found;
     }
+
+    // Avviata dall'installer (--updated, --update-failed) mentre la tray di prima si sta ancora chiudendo, per esempio perché
+    // Esplora file non risponde: la si aspetta, altrimenti non ne resterebbe nessuna. Torna false se ce n'è una in funzione.
+    bool WaitForPreviousTray(HANDLE mutex)
+    {
+        for (const ULONGLONG start = GetTickCount64();;)
+        {
+            const DWORD result = WaitForSingleObject(mutex, 500);
+            if (result != WAIT_TIMEOUT)
+            {
+                return result == WAIT_OBJECT_0 || result == WAIT_ABANDONED; // ora il mutex è di questa
+            }
+            // Chi si sta chiudendo non ha più la finestra, o sta per toglierla.
+            if (FindWindowW(kWindowClass, nullptr) && GetTickCount64() - start > 60'000)
+            {
+                return false;
+            }
+        }
+    }
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
@@ -600,8 +620,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         return 0;
     }
 
+    const bool updateFailed = HasArgument(L"--update-failed");
+    const bool updated = HasArgument(L"--updated");
     HANDLE mutex = CreateMutexW(nullptr, TRUE, kMutexName);
-    if (GetLastError() == ERROR_ALREADY_EXISTS)
+    if (GetLastError() == ERROR_ALREADY_EXISTS && !((updated || updateFailed) && WaitForPreviousTray(mutex)))
     {
         return 0; // già in esecuzione
     }
@@ -615,11 +637,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         xpx::Log(L"Primo avvio: impostazioni create e avvio con Windows attivato.");
     }
     xpx::SetVerbose(xpx::Settings::Load().verboseLog);
-    // Chiusa l'ultima volta con "Esci": la mod nelle finestre aperte si riaccende (vede sparire il file).
-    if (DeleteFileW(TrayExitedPath().c_str()))
-    {
-        xpx::Log(L"Avvio dopo \"Esci\": la mod si riaccende nelle finestre di Esplora file aperte.");
-    }
     SetUnhandledExceptionFilter(OnCrash);
     std::set_terminate([] {
         g_worker.EmergencyLift();
@@ -655,6 +672,26 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     g_worker.Start(notify);
     g_mods.Start(notify);
 
+    const bool checkUpdates = xpx::Settings::Load().checkUpdates;
+    vtupdate::App app;
+    app.name = xpx::kAppName;
+    app.title = L"Vertical Tabs for File Explorer";
+    app.repository = L"LucaSorvillo/vertical-tabs-explorer";
+    app.dataFolder = xpx::DataDirectory();
+    app.italian = xpx::UiItalian();
+    app.log = [](std::wstring const& text) { xpx::Log(L"%s", text.c_str()); };
+    g_updater.Start(std::move(app), checkUpdates, updateFailed);
+    if (updateFailed)
+    {
+        // (con il controllo spento nel menu la voce non c'è)
+        ShowNotice(hwnd, xpx::Tr(L"The update didn't work: you still have version ", L"Aggiornamento non riuscito: resta la versione ") + vtupdate::OwnVersion() +
+                             (checkUpdates ? xpx::Tr(L". You can try again from this icon's menu.", L". Puoi riprovare dal menu di questa icona.") : L"."));
+    }
+    else if (updated)
+    {
+        ShowNotice(hwnd, xpx::Tr(L"Updated to version ", L"Aggiornato alla versione ") + vtupdate::OwnVersion() + L".", NIIF_INFO);
+    }
+
     MSG message;
     while (GetMessageW(&message, nullptr, 0, 0) > 0)
     {
@@ -662,12 +699,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         DispatchMessageW(&message);
     }
 
+    g_updater.Stop();
     g_mods.Stop();
     g_worker.Stop();
     // Dopo il lavoro della tray (la sessione è salvata coi colori che la mod pubblica finché è accesa).
     if (g_modsOffOnExit)
     {
-        SignalModsOff();
+        if (xpx::SignalModsOff())
+        {
+            xpx::Log(L"Esci: la mod si spegne nelle finestre di Esplora file aperte.");
+        }
+        else
+        {
+            xpx::Log(L"Esci: segnale per la mod non scritto (%lu): la mod resta accesa fino al riavvio di Esplora file.", GetLastError());
+        }
     }
     xpx::Log(L"VTabsExplorer chiuso.");
     if (g_icon)

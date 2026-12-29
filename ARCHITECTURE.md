@@ -26,20 +26,65 @@ taskbar and the desktop, so the module has extra safety measures.
 
 | File | Role |
 | --- | --- |
-| `main.cpp` | Tray icon and menu (with the list of recently closed windows), settings, "start with Windows", command line (`--restore-now`, `--reopen-tab`, `--exit`, `--exit --keep-mods`, `--inject-pid <pid>`). |
+| `main.cpp` | Tray icon and menu (with the list of recently closed windows), settings, "start with Windows", command line (`--restore-now`, `--reopen-tab`, `--exit`, `--exit --keep-mods`, `--inject-pid <pid>`; the setup adds `--updated` or `--update-failed` after an update). |
 | `Worker.cpp` | The real work, on its own thread, because calls into File Explorer are cross-process and can be slow. Tracks live windows and saves the session on every change. Restores the session when File Explorer is reopened. If other windows are already open when the app starts, the saved session isn't overwritten: it comes back into the open window when it is older than the running `explorer.exe` (a restart), and goes to the stack of closed windows otherwise. Keeps the stack of closed tabs (25) and windows (15), shared by <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> and the tray menu. The menu gets a ready-made list of the closed windows and sends back the number of the chosen one, not its position, so it still works if the stack changes while the menu is open. Moves folders opened by other apps into a tab. |
-| `Explorer.cpp` | Shell COM wrapper: `IShellWindows` / `IWebBrowser2` to read windows and tabs, open a tab (the window's "new tab" command, then `Navigate2`), activate and place windows. |
+| `Explorer.cpp` | Shell COM wrapper: `IShellWindows` / `IWebBrowser2` to read windows and tabs, open a tab (the window's "new tab" command, then `Navigate2`), activate and place windows. The order of the tabs is only in the XAML tab bar, so it's read with UI Automation, and only when it may have changed: the module puts a number on the window (`kTabsVersionProp`) that changes when a tab appears, disappears or moves. Without the module, at most every 20 s, and only if the user has touched the mouse or the keyboard. A bar that doesn't answer is asked less and less often, down to once every 30 minutes (see [Finding the tab bars](#finding-the-tab-bars-without-xaml-diagnostics-discoverycpp)). |
 | `ControlPanel.cpp` | Tells Control Panel windows apart. They have the same class as File Explorer's (`CabinetWClass`) and an entry in `IShellWindows`, but no tab bar, and Windows hosts them all in a separate `explorer.exe` started with `/factory,{5BD95610-9434-43C2-886C-57852CC8A120}` (`CLSID_ControlPanelProcessExplorerHost` in the registry). The check reads that command line, so it works from the moment a window is created. Every other file asks `IsFileExplorerWindow` instead of checking the class. |
 | `Session.cpp` | `session.txt` and `closed.txt`: versioned text formats, written atomically. A closed tab keeps the position it had (`window tabs at N`), and every closed entry says when it was closed (`closed <seconds since 1970>`). Unknown lines are skipped, so an older version can read a newer file. |
 | `Veil.cpp` | Makes a window invisible without removing it from the taskbar (`WS_EX_LAYERED`, opacity 0) while it is rebuilt. A WinEvent hook on File Explorer's process catches new windows before they are seen. |
 | `BackToTop.cpp` | The back-to-top button: a small layered window that never takes the focus. It reacts to `EVENT_OBJECT_CONTENTSCROLLED` from the file view and reads the position with the UI Automation `ScrollPattern`. |
 | `Hotkey.cpp` | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> is registered only while a File Explorer window is in the foreground. |
 | `ModManager.cpp`, `Injector.cpp` | Load the module into the `explorer.exe` processes that have windows, only when the feature is on. Every process with the module is watched: if it ends with an NTSTATUS error code, the feature is suspended (`Enabled=0`, `Suspended=1`) and the user is told. |
+| `Updater.cpp`, `UpdateDialog.cpp` | The check for a new version when the app starts, the window that offers it, download and installation (see [Updates](#updates-updatercpp-updatedialogcpp)). |
 | `TabColorFiles.cpp` | Exchanges tab colors with the module through files in `colors\`: the module publishes the live colors, and the tray app sends the colors to apply to reopened tabs. For a tab reopened with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> the file also says where to move it (`move=from,to`): File Explorer can only add a tab at the end, so the module moves it back with the same reorder the column uses. |
 | `Common.cpp`, `Settings.cpp`, `ModShared.h` | Paths, test mode, `settings.ini`, constants shared with the module (such as the color keys). |
 
 The module DLL is copied to `%LOCALAPPDATA%\VTabsExplorer\runtime\<stamp>\` before being loaded, so the
-installed file is never locked by File Explorer.
+installed file is never locked by File Explorer. The copy gets its final name only when it is complete and on disk.
+
+## Updates (`Updater.cpp`, `UpdateDialog.cpp`)
+
+These files are identical in VTabsExplorer and VTabsNotepad. What differs (name, repository, data folder, language)
+comes from `main.cpp` in `vtupdate::App`.
+
+- **Check.** 15 s after the tray app starts, a thread asks for
+  `https://github.com/<repository>/releases/latest/download/update.txt`. It uses WinHTTP asynchronously, so closing the app
+  or cancelling a download never waits for the network. The `User-Agent` is `VTabsExplorer/<version>`; nothing else is sent.
+  With no network, or with an answer that isn't valid, it tries again after 1, 3, 10, 30 and 60 minutes, then at the
+  next start. Only an installed copy checks (`unins000.exe` next to the executable). The running version is the one in the
+  executable's own resources.
+- **`update.txt`** is attached to every release: app, version, name, size and SHA-256 of the setup, one line of news in
+  English and in Italian, and as its last line an ECDSA P-256 signature of everything above. The public key is in
+  `Updater.cpp`. The private key is in the Windows key store of the PC that publishes, never in the repository or on
+  GitHub, so somebody who got into the GitHub account couldn't make the app install anything. A file with a wrong
+  signature, of the other app, or with something after the signature is discarded.
+- **Window.** A dialog with standard Windows controls, so the keyboard, screen readers and scaling work, painted in light
+  or dark. It comes to the front without being activated. It waits while a program is full screen
+  (`SHQueryUserNotificationState`), and a mutex shared by the two apps (`Local\VTabs.UpdatePrompt`) shows one window at
+  a time. It runs on its own thread.
+- **Installation.** The setup is saved in `update\` in the data folder. Its hash is computed through a handle that stays
+  open, without write sharing, until the setup has started: the file that runs is the file that was checked. The setup runs
+  with `/VERYSILENT /UPDATE=1 /DIR=<the app's folder>`. With `/UPDATE=1` it leaves the options, the Start menu and "start with
+  Windows" alone. It sends `--exit` to the app, then waits, for 2 minutes at most, for its mutex and until the executable
+  and the module can both be replaced. Only then does it copy the files and start the new version with `--updated`, which
+  shows a notification. If it can't, it changes nothing and starts the previous version again with `--update-failed`. With either
+  option the app waits for a previous tray app that is still closing.
+- **Module.** Every tray app ends up with its own module in the open windows. When it starts, it compares the paths of the
+  modules already loaded with its own copy in `runtime\`. If one belongs to another version, it leaves (or creates)
+  `tray-exited.txt` until that module has gone (three readings in a row, because a module list can be unreadable for a
+  moment). Then it deletes the file and injects its own (`ModManager::TurnModsOn`). It usually takes less than a second. A
+  module still there after 30 s can't leave (75 s if it isn't working in any window: up to 1.7.0 it then looks for the file
+  once a minute). It goes back to work, and a notification asks to restart the PC or File Explorer.
+- **Hardening.** The tray app reads data from the network, so its executable is built with Control Flow Guard and marked as
+  compatible with the processor's shadow stack (CET). The module isn't: it runs inside File Explorer, under its rules.
+- **Publishing.** `tools\New-UpdateFile.ps1 -NotesEn … -NotesIt …` writes `dist\update.txt` for the setup in `dist` and signs
+  it. With that setup installed and running, `tools\Watch-Defender.ps1` then watches Microsoft Defender for 40 minutes: the
+  verdict of its online service comes minutes after a new file is first seen, and a scan on the PC doesn't predict it. The
+  release is prepared as a draft with both files attached, then published, so nobody finds it half ready.
+- **Tests.** `tools\test\Test-Update.ps1` installs a test copy with another name and `AppId`, lowers its version number and
+  serves `update.txt` and the setup from a local server. `dev-update.txt` in the data folder gives the app its port: the
+  address is always `127.0.0.1`. The signature is still checked, and test files have a different first line, which the app
+  refuses from GitHub.
 
 ## Module (`src/mod`)
 
@@ -47,13 +92,20 @@ installed file is never locked by File Explorer.
 
 The XAML diagnostics API (`InitializeXamlDiagnosticsEx`, used by VTabsNotepad) keeps strong references to the
 roots of every XAML island. In File Explorer, that kept every closed window alive forever. Instead, the module
-replaces two slots in vtables shared by all instances of a class (public WinRT interfaces, stable ABI):
+replaces a few slots in vtables shared by all instances of a class (public WinRT interfaces, stable ABI):
 
 - `IFrameworkElementOverrides::OnApplyTemplate` of `TabView`: every new tab bar announces itself on its own
   thread, before it appears;
 - `IAutomationPeerOverrides::GetAutomationControlTypeCore` of `TabViewItemAutomationPeer`: for windows that
   were already open, a UI Automation search makes File Explorer call this method on the window's thread, and
-  the module walks from the peer to the tab and its bar. Outside such a search, the hook does nothing.
+  the module walks from the peer to the tab and its bar. Outside such a search, the hook does nothing;
+- `IFrameworkElementOverrides::MeasureOverride` of `TabView`, only if that search finds nothing. Because of a bug in
+  Windows' `UIAutomationCore.dll`, a window can stop answering UI Automation for good. `ProbeLayout` then makes the
+  header island 2 DIP narrower for a moment: XAML measures its content again, and the tab bar announces itself. The
+  module starts working on it when the island has its own width back.
+
+The module holds a reference to every DLL where it has replaced something. If File Explorer unloaded one, the entry would
+go with it and the module could never leave.
 
 ### Window (`VerticalTabs.cpp`, `WindowLayout.cpp`, `UnifiedHeader.cpp`)
 
@@ -71,7 +123,7 @@ replaces two slots in vtables shared by all instances of a class (public WinRT i
   a layered child window drawn with Direct2D, with `HTMAXBUTTON` hit-testing so that Snap layouts still work.
 - `Glass.cpp`: File Explorer extends the frame into the client area down to the bottom of its header. With
   the title row hidden, that would make the top of the content lighter. A hook in the delay-load import table
-  of `ExplorerFrame.dll` (and `ieframe.dll`) caps the top margin at the content.
+  of `ExplorerFrame.dll` caps the top margin at the content.
 - XAML islands ignore `WM_NCHITTEST`, so the empty caption areas are window-region holes that let the frame
   answer as a title bar.
 
@@ -118,6 +170,10 @@ replaces two slots in vtables shared by all instances of a class (public WinRT i
 
 - Every event handler toward the XAML runtime is wrapped: no exception leaves the module's code.
 - Turning a feature off restores File Explorer's interface; the module stays loaded.
+- **A window that closes doesn't get `WM_ACTIVATE`** (`t_closing` in `WindowLayout.cpp`). While `WM_CLOSE` destroys the tabs
+  one by one, the window can become active, because the one in front has just closed too. `explorerframe.dll` then sends a
+  message to every tab in its list, including the ones already gone, and the whole `explorer.exe` crashes. It's a Windows
+  bug: `Test-CloseRace.ps1 -NoMod` shows it without the module.
 - **Exit** (tray menu or `--exit`, which the installer uses too) leaves `tray-exited.txt` in the data folder
   after the tray app's last session save. A crash or the end of the Windows session doesn't create it, and
   `--exit --keep-mods` (build and test scripts) exits without it. The module watches the folder. When the file
@@ -137,7 +193,8 @@ replaces two slots in vtables shared by all instances of a class (public WinRT i
   8. Finally `FreeLibraryAndExitThread`.
 
   Any step that can't complete makes it try again on the next turn (at most 5 s). Meanwhile the module stays,
-  switched off. The tray app deletes the file when it starts and injects the module again: one injector at a
+  switched off. The tray app deletes the file when it starts (after waiting for a module of another version to leave,
+  see [Updates](#updates-updatercpp-updatedialogcpp)) and injects the module again: one injector at a
   time per process (`Local\VTabsExplorer.Inject.<pid>` around "loaded? then inject"), so the DLL never has two
   references. Thread hooks of our own process pass `hMod = NULL` (with the module, user32 would hold one more).
   Every 5 s it checks that tracked processes still have the module.
@@ -149,7 +206,8 @@ replaces two slots in vtables shared by all instances of a class (public WinRT i
   the message loop. A detach job left over from an earlier attempt does nothing if the tray started again in the
   meantime.
 - Test mode (`dev-filter.txt`, `dev-windows.txt` in the data folder) restricts the tray app and the module to
-  the windows opened by the tests. `mod-command.txt` accepts test commands addressed to one window.
+  the windows opened by the tests. `mod-command.txt` accepts test commands addressed to one window. `dev-mod.txt` turns
+  parts of the module off when it's loaded (`nouia`: open windows are found through the layout only).
 
 ## Languages
 
@@ -164,7 +222,8 @@ UI language; `ShowLanguageDialog=no`, English first).
 ## Data files
 
 All in `%LOCALAPPDATA%\VTabsExplorer`: `settings.ini`, `session.txt`, `closed.txt`, `navbar-groups.json`,
-`colors\`, `logs\`, `runtime\`, and `tray-exited.txt` while the app is closed with Exit. The [README](README.md#privacy) lists what each one contains.
+`colors\`, `logs\`, `runtime\`, `update\` while a new version is being installed, and `tray-exited.txt` while the app is
+closed with Exit. The [README](README.md#privacy) lists what each one contains.
 
 ## Build and tests
 
@@ -182,5 +241,10 @@ All in `%LOCALAPPDATA%\VTabsExplorer`: `settings.ini`, `session.txt`, `closed.tx
   - `Test-ClosedWindows.ps1`: the list of recently closed windows, through the real tray menu;
   - `Test-OpenInTabs.ps1`: folders opened by other apps;
   - `Test-ControlPanel.ps1`: Control Panel windows, and windows already open when the app starts;
+  - `Test-Update.ps1`: updates, from the window to the installation, with a local server;
   - `vertical-tabs\*.ps1`: the module, in a separate `explorer.exe`, with the user's windows isolated.
-- `tools\stackdump`: prints live thread stacks of a process with symbols, for hangs.
+
+  They test the build in `build\bin`. If another copy is running (the installed one), `Use-BuildTray` in `TestKit.ps1` puts
+  the build in its place, and `Start-UserTray` brings the other one back at the end.
+- `tools\stackdump`: prints live thread stacks of a process with symbols, for hangs. A thread is suspended only while its
+  registers and stack are copied.

@@ -28,12 +28,13 @@ namespace xpx
     std::wstring DevArmPath();
     // Cartelle in una scheda (vedi Veil) in modalità prova: solo mentre esiste dev-merge.txt, perché le altre prove
     // aprono finestre di prova che devono restare finestre. Se il file contiene "external", ogni finestra nuova conta
-    // come aperta da un altro programma: la prova non può scegliere chi è in primo piano.
-    enum class DevMerge
+    // come aperta da un altro programma: la prova non può scegliere chi è in primo piano. Con "late <ms>" il velo si accorge
+    // delle finestre con quel ritardo, come a PC carico: così le vede prima il controllo periodico del Worker.
+    struct DevMerge
     {
-        Off,
-        On,
-        External,
+        bool on = false;
+        bool external = false;
+        DWORD lateMs = 0;
     };
     DevMerge DevMergeMode();
     // In modalità prova, con dev-controlpanel.txt, una finestra del Pannello di controllo conta come finestra di prova: se la

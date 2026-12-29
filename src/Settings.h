@@ -27,6 +27,9 @@ namespace xpx
         bool navBar = false; // riquadro di spostamento come barra orizzontale sotto la barra dei comandi
         bool navBarHoverOpen = false; // HoverOpen: i gruppi della barra si aprono passandoci sopra col mouse, senza clic
 
+        // [Update]
+        bool checkUpdates = true; // CheckAtStartup: all'avvio della tray si chiede a GitHub qual è l'ultima versione
+
         // [Debug]
         bool verboseLog = false;
 

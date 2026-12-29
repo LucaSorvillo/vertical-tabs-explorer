@@ -4,9 +4,8 @@
 // "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64" (quella di System32 non scarica i simboli).
 // Uso: set STACKDUMP_SYMBOLS=srv*<cache>*https://msdl.microsoft.com/download/symbols (serve la rete), poi
 //      stackdump <pid> [tid...]; con STACKDUMP_FRAMESCAN=1 cerca anche CExplorerFrame sullo stack.
-// Solo su processi di prova: ogni thread viene sospeso per un istante.
-// Stack dei thread di un processo (simboli pubblici Microsoft via symsrv): stackdump <pid> [tid...]
-// Senza tid: tutti i thread. Ogni thread viene sospeso solo per leggerne il contesto.
+// Senza tid: tutti i thread. Ognuno viene sospeso solo il tempo di copiarne registri e stack: i simboli si cercano dopo averlo fatto
+// ripartire (scaricarli può durare minuti, e con il thread del desktop fermo si blocca tutto il PC).
 #include <windows.h>
 #include <tlhelp32.h>
 #include <dbghelp.h>
@@ -18,6 +17,25 @@
 #include <vector>
 
 #pragma comment(lib, "dbghelp.lib")
+
+// Copia dello stack del thread, presa mentre era fermo
+static std::vector<BYTE> g_stack(512 * 1024);
+static DWORD64 g_stackBase = 0;
+static SIZE_T g_stackSize = 0;
+
+static BOOL CALLBACK ReadFromCopy(HANDLE process, DWORD64 address, PVOID buffer, DWORD size, LPDWORD read)
+{
+    if (address >= g_stackBase && address + size <= g_stackBase + g_stackSize)
+    {
+        memcpy(buffer, g_stack.data() + (address - g_stackBase), size);
+        *read = size;
+        return TRUE;
+    }
+    SIZE_T got = 0;
+    const BOOL ok = ReadProcessMemory(process, reinterpret_cast<void*>(address), buffer, size, &got);
+    *read = static_cast<DWORD>(got);
+    return ok;
+}
 
 static void DumpThread(HANDLE process, DWORD tid, int maxFrames)
 {
@@ -33,14 +51,24 @@ static void DumpThread(HANDLE process, DWORD tid, int maxFrames)
         CloseHandle(thread);
         return;
     }
+    // Da qui a ResumeThread niente che possa aspettare: né simboli, né memoria da allocare, né printf.
     CONTEXT context{};
     context.ContextFlags = CONTEXT_FULL;
+    const BOOL haveContext = GetThreadContext(thread, &context);
+    g_stackBase = context.Rsp;
+    g_stackSize = 0;
+    if (haveContext)
+    {
+        // (vicino alla cima dello stack la lettura si ferma prima: va bene quello che c'è)
+        ReadProcessMemory(process, reinterpret_cast<void*>(g_stackBase), g_stack.data(), g_stack.size(), &g_stackSize);
+    }
+    ResumeThread(thread);
+
     std::vector<DWORD64> pcs;
     std::vector<DWORD64> rsis; // rsi nel frame (registro non volatile, ripristinato dallo srotolamento)
-    DWORD64 stackPointer = 0;
-    if (GetThreadContext(thread, &context))
+    const DWORD64 stackPointer = haveContext ? context.Rsp : 0;
+    if (haveContext)
     {
-        stackPointer = context.Rsp;
         STACKFRAME64 frame{};
         frame.AddrPC.Offset = context.Rip;
         frame.AddrPC.Mode = AddrModeFlat;
@@ -50,8 +78,8 @@ static void DumpThread(HANDLE process, DWORD tid, int maxFrames)
         frame.AddrStack.Mode = AddrModeFlat;
         for (int i = 0; i < maxFrames; ++i)
         {
-            if (!StackWalk64(IMAGE_FILE_MACHINE_AMD64, process, thread, &frame, &context, nullptr, SymFunctionTableAccess64, SymGetModuleBase64,
-                             nullptr) ||
+            if (!StackWalk64(IMAGE_FILE_MACHINE_AMD64, process, thread, &frame, &context, ReadFromCopy, SymFunctionTableAccess64,
+                             SymGetModuleBase64, nullptr) ||
                 !frame.AddrPC.Offset)
             {
                 break;
@@ -60,15 +88,14 @@ static void DumpThread(HANDLE process, DWORD tid, int maxFrames)
             rsis.push_back(context.Rsi);
         }
     }
-    ResumeThread(thread);
     CloseHandle(thread);
 
     // Ricerca di CExplorerFrame sullo stack: un valore p con [p+0x130] = oggetto la cui vtable è un "thread ref" della shell.
     if (stackPointer && getenv("STACKDUMP_FRAMESCAN"))
     {
         std::vector<DWORD64> words(0x4000);
-        SIZE_T got = 0;
-        ReadProcessMemory(process, reinterpret_cast<void*>(stackPointer), words.data(), words.size() * sizeof(DWORD64), &got);
+        const SIZE_T got = std::min<SIZE_T>(g_stackSize, words.size() * sizeof(DWORD64));
+        memcpy(words.data(), g_stack.data(), got);
         std::vector<DWORD64> seen;
         for (size_t i = 0; i < got / sizeof(DWORD64); ++i)
         {

@@ -7,8 +7,10 @@
 // processo della barra delle applicazioni e del desktop. Ogni processo con la mod caricata viene
 // sorvegliato: se termina in modo anomalo (codice di errore NTSTATUS, es. 0xC0000005 o un fail fast),
 // la funzione viene sospesa subito (Enabled=0, Suspended=1) e l'utente avvisato; non si inietta più
-// finché non la riattiva dal menu della tray. La mod non si può scaricare: una versione nuova entra in
-// un processo solo dopo il suo riavvio.
+// finché non la riattiva dal menu della tray.
+//
+// Ogni tray si ritrova con la sua mod: se all'avvio nelle finestre c'è quella di un'altra versione (app appena aggiornata), la fa
+// uscire e poi mette la propria. Esplora file non si riavvia.
 
 #include <windows.h>
 
@@ -20,6 +22,10 @@
 
 namespace xpx
 {
+    // La mod si toglie da tutte le finestre aperte, come con "Esci" (vede comparire kTrayExitedFile nella cartella dei dati); le
+    // impostazioni restano quelle scelte. Rientra quando una tray riparte. false (con GetLastError) se il segnale non si può dare.
+    bool SignalModsOff();
+
     class ModManager
     {
     public:
@@ -57,6 +63,7 @@ namespace xpx
         };
 
         void Run();
+        void TurnModsOn();
         void Tick();
         std::vector<ProcessWindows> ScanWindows(ULONGLONG now);
         void Track(DWORD pid, bool injectedByUs);

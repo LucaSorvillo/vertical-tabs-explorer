@@ -182,6 +182,28 @@ back to the top without taking the focus away from File Explorer.
 > Explorer: some security software may flag that behavior. The source code is all here, and you can build it
 > yourself.
 
+## Updates
+
+![The window that offers a new version](docs/assets/explorer-update.png)
+
+When the app starts, it checks whether there is a new version. If there is one, a window says what's new and asks:
+
+- **Update now** downloads the new version (about 2.5 MB) and installs it. The app restarts by itself, and a
+  notification confirms the version. Your File Explorer windows stay open: the vertical tabs and the folders bar go away for a few
+  seconds, then come back.
+- **Later** (or the X) closes the window. The app asks again the next time it starts. Until then, the first item of
+  the tray menu is **Update to version …**.
+
+The window doesn't take the keyboard away from what you are doing, and it waits while a program is full screen. If you
+don't want the check, turn off **Check for updates at startup** in the tray menu.
+
+An update runs only if it is the published one: every release comes with a signed description of its setup, and the app
+checks that signature and the SHA-256 hash of the file before starting it.
+
+Versions up to 1.7.0 don't have the check. Update them by hand, one last time: run the setup of the
+[latest release](https://github.com/LucaSorvillo/vertical-tabs-explorer/releases/latest) over them. If a notification then
+says that the open windows still have the old vertical tabs, restart the PC (or File Explorer) once.
+
 ## Usage
 
 Everything is in the tray menu (right-click the icon):
@@ -190,6 +212,7 @@ Everything is in the tray menu (right-click the icon):
 
 | Menu item | Default |
 | --- | --- |
+| Update to version … | (when there is a new one) |
 | Reopen your folders when File Explorer opens | on |
 | Reopen the last session now | (when no window is open) |
 | Recently closed windows | (when there are any) |
@@ -200,6 +223,7 @@ Everything is in the tray menu (right-click the icon):
 | Navigation pane at the top (folders bar) | chosen in the setup |
 | Open groups on mouse hover, without clicking (folders bar) | off |
 | Start with Windows | chosen in the setup |
+| Check for updates at startup | on |
 | Open settings and log folder | |
 | Exit | |
 
@@ -228,7 +252,10 @@ back-to-top button don't load anything into File Explorer.
 
 ## Privacy
 
-- The app works offline: no network access, no telemetry, no accounts.
+- The app sends nothing about you, your files or your folders: no telemetry, no accounts. It uses the network only for
+  updates: when it starts, it asks GitHub for the latest version, telling it just the app's name and version, and it
+  downloads the setup if you choose **Update now**. As with any download, GitHub sees your IP address. You can turn
+  the check off in the tray menu; then the app makes no connection at all.
 - It never reads the content of your files. It stores folder paths, because it needs them to reopen your
   windows.
 - Everything stays in `%LOCALAPPDATA%\VTabsExplorer`:
@@ -240,6 +267,7 @@ back-to-top button don't load anything into File Explorer.
   - `logs\`: diagnostic logs. They contain folder paths: have a look before sharing them in an issue.
   - `runtime\`: a copy of the module loaded into File Explorer, so the app can be updated while File Explorer
     runs.
+  - `update\`: the setup of a new version, only while it is being downloaded and installed.
   - `tray-exited.txt`: there only while the app is closed with **Exit**, so the open windows know to go back to
     normal.
 
@@ -281,6 +309,8 @@ The C++/WinRT projections are generated from the Windows App SDK runtime that Fi
 
 The first build downloads the metadata of the `Microsoft.Web.WebView2` NuGet package (only its `.winmd`),
 which `Microsoft.UI.Xaml.winmd` refers to.
+
+A copy you build yourself doesn't check for updates and has no such option in its menu: only an installed one does.
 
 `tools\test\Run-Tests.ps1` and the scripts in `tools\test\vertical-tabs` are the automated tests. They put the
 app in a test mode that only handles the windows they open on their own test folders; the vertical-tabs tests

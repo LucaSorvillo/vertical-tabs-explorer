@@ -2,18 +2,30 @@
 ; Build:  "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" installer\VTabsExplorer.iss   (after build.ps1)
 ; Per-user install: no administrator rights needed.
 
-#define AppName "Vertical Tabs for File Explorer"
+; (tools\test\Test-Update.ps1 builds a copy with another name and AppId: it never touches a real installation)
+#ifndef AppName
+  #define AppName "Vertical Tabs for File Explorer"
+#endif
+#ifndef AppGuid
+  #define AppGuid "2BD4CA10-B40C-4D81-8298-3D1A751ADF15"
+#endif
 #define AppShortName "VTabsExplorer"
-#define AppVersion "1.7.0"
+#define AppVersion "1.8.0"
 #define AppPublisher "LucaSorvillo"
 #define AppRepo "https://github.com/LucaSorvillo/vertical-tabs-explorer"
 #define AppSite "https://lucasorvillo.github.io/vertical-tabs-explorer/"
 #define AppExe "VTabsExplorer.exe"
 #define AppMod "VTabsExplorerMod.dll"
+; Held by the tray while it runs (main.cpp)
+#define AppMutex "Local\VTabsExplorer.Tray"
 #define BinDir "..\build\bin"
+; How long an update waits for the app to exit, in milliseconds: it may be finishing something
+#ifndef UpdateWait
+  #define UpdateWait 120000
+#endif
 
 [Setup]
-AppId={{2BD4CA10-B40C-4D81-8298-3D1A751ADF15}
+AppId={{{#AppGuid}}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
@@ -54,6 +66,8 @@ english.AutoStart=Start {#AppName} when Windows starts (needed to reopen your fo
 italian.AutoStart=Avvia {#AppName} all'avvio di Windows (serve a riaprire le cartelle dopo un riavvio)
 english.RemoveData=Do you also want to delete the settings and saved data (last session, closed tabs, bar groups, tab colors)?
 italian.RemoveData=Vuoi eliminare anche le impostazioni e i dati salvati (ultima sessione, schede chiuse, gruppi della barra, colori delle schede)?
+english.StillRunning={#AppName} is still closing, or another program is using its files. Wait a few seconds, then try again.
+italian.StillRunning={#AppName} si sta ancora chiudendo, o un altro programma sta usando i suoi file. Aspetta qualche secondo e riprova.
 english.TrayNote=The app runs in the notification area (tray): right-click its icon for the options.
 italian.TrayNote=L'app resta nell'area di notifica (tray): clic destro sulla sua icona per le opzioni.
 english.VerticalTabs=Turn on the vertical tabs (column on the left)
@@ -72,48 +86,97 @@ Name: "navbar"; Description: "{cm:NavBar}"; GroupDescription: "{cm:Features}"
 Name: "{localappdata}\{#AppShortName}"; Flags: uninsneveruninstall
 
 [INI]
-; The same settings the tray menu writes. Off by default in the app itself: the installer asks.
-Filename: "{localappdata}\{#AppShortName}\settings.ini"; Section: "VerticalTabs"; Key: "Enabled"; String: "1"; Tasks: verticaltabs
-Filename: "{localappdata}\{#AppShortName}\settings.ini"; Section: "VerticalTabs"; Key: "Suspended"; String: "0"; Tasks: verticaltabs
-Filename: "{localappdata}\{#AppShortName}\settings.ini"; Section: "NavBar"; Key: "Enabled"; String: "1"; Tasks: navbar
+; The same settings the tray menu writes. Off by default in the app itself: the installer asks (an update doesn't).
+Filename: "{localappdata}\{#AppShortName}\settings.ini"; Section: "VerticalTabs"; Key: "Enabled"; String: "1"; Tasks: verticaltabs; Check: not IsUpdate
+Filename: "{localappdata}\{#AppShortName}\settings.ini"; Section: "VerticalTabs"; Key: "Suspended"; String: "0"; Tasks: verticaltabs; Check: not IsUpdate
+Filename: "{localappdata}\{#AppShortName}\settings.ini"; Section: "NavBar"; Key: "Enabled"; String: "1"; Tasks: navbar; Check: not IsUpdate
 
 [Files]
-Source: "{#BinDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#BinDir}\{#AppMod}"; DestDir: "{app}"; Flags: ignoreversion
+; Before copying, PrepareToInstall checks that the exe and the module can be replaced: never a new module next to an old exe
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BinDir}\{#AppMod}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BinDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; Comment: "{#AppName}"
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; Comment: "{#AppName}"; Check: not IsUpdate
 
 [Registry]
 ; Same value the app writes from its tray menu ("Avvia con Windows")
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AppShortName}"; ValueData: """{app}\{#AppExe}"""; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AppShortName}"; ValueData: """{app}\{#AppExe}"""; Flags: uninsdeletevalue; Tasks: autostart; Check: not IsUpdate
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Parameters: "--updated"; Flags: nowait; Check: IsUpdate
 
 [UninstallRun]
 Filename: "{app}\{#AppExe}"; Parameters: "--exit"; Flags: runhidden waituntilterminated; RunOnceId: "StopTray"
 
 [Code]
-// Before installing over a running copy: ask the tray to exit, so its files can be replaced.
-procedure StopTray();
 var
-  ResultCode: Integer;
+  StoppedExe: String; // the copy that was running here
+  Installed: Boolean;
+
+// /UPDATE=1: the app is updating itself (Updater.cpp). The options chosen in its menu stay as they are.
+function IsUpdate(): Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;
+
+function CanReplace(FileName: String): Boolean;
+var
+  Stream: TFileStream;
+begin
+  Result := True;
+  if FileExists(FileName) then
+    try
+      Stream := TFileStream.Create(FileName, fmOpenReadWrite or fmShareExclusive);
+      Stream.Free;
+    except
+      Result := False;
+    end;
+end;
+
+// Installing over a copy that is already there: its tray exits first. If it takes too long, or a file can't be replaced, nothing changes.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode, Waited, MaxWait: Integer;
   Exe: String;
 begin
+  Result := '';
   Exe := ExpandConstant('{app}\{#AppExe}');
-  if FileExists(Exe) then
+  if not FileExists(Exe) then
+    Exit;
+  StoppedExe := Exe;
+  Exec(Exe, '--exit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  MaxWait := 30000;
+  if IsUpdate() then
+    MaxWait := {#UpdateWait};
+  Waited := 0;
+  while CheckForMutexes('{#AppMutex}') or not CanReplace(Exe) or not CanReplace(ExpandConstant('{app}\{#AppMod}')) do
   begin
-    Exec(Exe, '--exit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Sleep(1500);
+    if Waited >= MaxWait then
+    begin
+      Result := CustomMessage('StillRunning');
+      Exit;
+    end;
+    Sleep(100);
+    Waited := Waited + 100;
   end;
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  StopTray();
-  Result := '';
+  if CurStep = ssPostInstall then
+    Installed := True;
+end;
+
+// An update that didn't work: the version that was here starts again (it waits if its old tray is still closing), and says so.
+procedure DeinitializeSetup();
+var
+  ResultCode: Integer;
+begin
+  if IsUpdate() and (StoppedExe <> '') and (not Installed) then
+    Exec(StoppedExe, '--update-failed', '', SW_SHOWNORMAL, ewNoWait, ResultCode);
 end;
 
 procedure CurPageChanged(CurPageID: Integer);

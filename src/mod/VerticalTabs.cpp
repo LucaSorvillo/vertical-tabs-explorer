@@ -838,7 +838,7 @@ namespace xpx::mod
             // Solo lettura ("titlebar info"): barra del titolo del Windows App SDK (AppWindow), stile della finestra, pulsanti di
             // DWM (DWMWA_CAPTION_BUTTON_BOUNDS, vuoto con i nostri: CaptionButtons) e figlie dirette in ordine Z. Le prove con
             // ExtendsContentIntoTitleBar/PreferredHeightOption Tall (pulsanti alti del Windows App SDK) sono state tolte: tornando
-            // indietro la finestra restava con una barra nera sopra la barra degli indirizzi (vedi README).
+            // indietro la finestra restava con una barra nera sopra la barra degli indirizzi (vedi DESIGN-NOTES).
             try
             {
                 namespace muw = winrt::Microsoft::UI::Windowing;
@@ -1688,9 +1688,11 @@ namespace xpx::mod
         m_itemsToken = m_items.VectorChanged([weak](auto&&, wfc::IVectorChangedEventArgs const&) {
             if (const auto self = weak.lock())
             {
+                self->MarkTabsChanged();
                 Guard(L"VectorChanged", [&] { self->ScheduleSync(); });
             }
         });
+        MarkTabsChanged();
         m_selectionRevoker = tabView.SelectionChanged(winrt::auto_revoke, [weak](auto&&, auto&&) {
             if (const auto self = weak.lock())
             {
@@ -1734,8 +1736,23 @@ namespace xpx::mod
         XPX_MLOG(L"VerticalTabs: schede verticali disattivate.");
     }
 
+    // Per la tray: l'ordine delle schede va riletto. Mai due volte lo stesso numero, neanche fra una copia della mod e la
+    // successiva nello stesso processo (la tray confronta con quello che aveva letto).
+    void VerticalTabs::MarkTabsChanged()
+    {
+        static std::atomic<uint32_t> last{ GetTickCount() & 0x3FFFFFFF };
+        if (m_main)
+        {
+            SetPropW(m_main, kTabsVersionProp, reinterpret_cast<HANDLE>(static_cast<uintptr_t>(++last)));
+        }
+    }
+
     void VerticalTabs::Unsubscribe()
     {
+        if (m_main)
+        {
+            RemovePropW(m_main, kTabsVersionProp); // da qui in poi nessuno avvisa più la tray
+        }
         m_selectionRevoker.revoke();
         if (m_items && m_itemsToken)
         {

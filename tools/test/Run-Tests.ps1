@@ -31,11 +31,7 @@ function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
     $mark = if ($Ok) { '[OK]      ' } else { '[FALLITO] ' }
     Write-Host ($mark + $Name + $(if ($Detail) { "  ($Detail)" } else { '' })) -ForegroundColor $(if ($Ok) { 'Green' } else { 'Red' })
 }
-function Get-LogCount([string]$Pattern) {
-    $path = Join-Path $XpxData 'logs\vtabsexplorer.log'
-    if (-not (Test-Path $path)) { return 0 }
-    @(Get-Content $path -Encoding UTF8 | Where-Object { $_ -match $Pattern }).Count
-}
+function Get-LogCount([string]$Pattern) { @(Get-XpxLogLines | Where-Object { $_ -match $Pattern }).Count }
 # Apre Esplora file su una cartella e aspetta che VTabsExplorer abbia finito di ripristinare. La finestra
 # aperta è la prima a comparire (la sua scheda può essere già stata portata altrove dal ripristino, e
 # Esplora file può mostrare una finestra che teneva pronta, nascosta)
@@ -69,6 +65,7 @@ try {
         if ((Get-Content $XpxDevFilter -TotalCount 1) -ne $T) { throw 'C''è già un dev-filter.txt diverso: rimuovilo prima del test.' }
     }
     else { $devFilterOurs = $true }
+    Use-BuildTray
     Close-TestWindows # finestre di prova rimaste da un giro precedente
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
     $A, $B, $C, $D, $E, $F, $G | ForEach-Object { New-Item -ItemType Directory -Force $_ | Out-Null }
@@ -81,7 +78,7 @@ try {
     # restare finestre (le cartelle in una scheda hanno la loro prova, Test-OpenInTabs.ps1).
     Set-XpxOption 'Tabs' 'OpenInTabs' '0'
     Start-Tray
-    Check 'Tray in modalità prova' (Wait-Until { (Get-XpxLog 3) -match 'Modalità prova' } 6000)
+    Check 'Tray in modalità prova' (Wait-Until { Test-DevTray } 6000)
 
     # --- 1. Sessione salvata mentre si lavora ---------------------------------------------------
     $w1 = Open-TestWindow $A
@@ -349,7 +346,7 @@ try {
     Start-Sleep -Milliseconds 800
     $w = Open-TestWindow $A
     # Finestra larga: con la barra delle schede che scorre i nomi letti per coordinata possono risultare
-    # "ruotati" (vedi le note tecniche del README)
+    # "ruotati" (vedi DESIGN-NOTES)
     Move-TestWindow $w $Pos1.X $Pos1.Y $Pos1.W $Pos1.H
     Add-TestTab $w $B
     Add-TestTab $w $C
@@ -445,7 +442,7 @@ try {
                 Check '  pila delle schede chiuse su disco (closed-dev.txt)' (Test-Path $XpxDevClosed)
                 Stop-Tray
                 Start-Tray
-                Wait-Until { (Get-XpxLog 3) -match 'Modalità prova' } 6000 | Out-Null
+                Wait-Until { Test-DevTray } 6000 | Out-Null
                 Start-Sleep -Milliseconds 800
                 if ([XpxKit]::GetForegroundWindow() -ne [IntPtr]$w) { [XpxKit]::SwitchToThisWindow([IntPtr]$w, $true); Start-Sleep -Milliseconds 700 }
                 Invoke-ReopenTab
@@ -474,11 +471,12 @@ finally {
     }
     Check 'Nessuna finestra resta invisibile' ($veiled -eq 0) "velate: $veiled"
     Remove-Item -LiteralPath $XpxDevArm, (Join-Path $XpxData 'dev-drop-newtab.txt'), $XpxDevClosed -ErrorAction SilentlyContinue
-    # Con qualche errore la tray non resta ad agire sulle finestre dell'utente.
-    if (@($results | Where-Object { -not $_.Ok }).Count -gt 0) {
-        Stop-Tray
+    Stop-Tray
+    # Con qualche errore la build non resta ad agire sulle finestre dell'utente.
+    if (@($results | Where-Object { -not $_.Ok }).Count -gt 0 -and (-not $XpxUserTray -or $XpxUserTray -eq $XpxExe)) {
         Write-Warning 'Test falliti: la tray di VTabsExplorer è stata chiusa.'
     }
+    else { Start-UserTray }
 }
 
 $failed = @($results | Where-Object { -not $_.Ok }).Count

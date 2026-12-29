@@ -212,6 +212,7 @@ $script:pinPaths = @()
 $pinsSaved = $false
 $logStart = 0
 try {
+    Use-BuildTray
     Enter-VtIsolation
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $groupsFile -ErrorAction SilentlyContinue
@@ -226,11 +227,12 @@ try {
     Remove-Item -LiteralPath $XpxDevSession, $XpxDevArm -ErrorAction SilentlyContinue
     [IO.File]::WriteAllText($XpxDevFilter, $T, (New-Object Text.UTF8Encoding $false))
     Set-XpxOption 'Session' 'RestoreOnOpen' '0'
+    Set-XpxOption 'NavBar' 'HoverOpen' '0' # (l'utente può averla accesa)
     Set-XpxOption 'VerticalTabs' 'SkipShellProcess' '1'
     Set-XpxOption 'VerticalTabs' 'Enabled' '1'
     Set-XpxOption 'NavBar' 'Enabled' '1'
     Start-Tray
-    Wait-Until { (Get-XpxLog 3) -match 'Modalità prova' } 6000 | Out-Null
+    Wait-Until { Test-DevTray } 6000 | Out-Null
 
     $logStart = LogCount
     $explorersBefore = @(Get-Process explorer -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
@@ -711,7 +713,7 @@ try {
       $script:GuardWindow = [IntPtr]$w
       try {
         # 1) Clic vero sul gruppo: il suo elenco
-        [void][NavMouse]::SetForegroundWindow([IntPtr]$w); Start-Sleep -Milliseconds 400
+        Set-TestForeground $w; Start-Sleep -Milliseconds 400
         $bn = Find-BarButton $w 'xpxN'
         if ($bn) { $p = Center $bn; Move-To $p[0] $p[1] 12; Start-Sleep -Milliseconds 150; Mouse-Click }
         $ok = Wait-Until { Test-PopupList $w 'xpx-pin-2,xpxS' } 3000
@@ -1077,7 +1079,7 @@ finally {
     Remove-Item -LiteralPath $XpxDevFilter, (Join-Path $XpxData 'mod-command.txt'), (Join-Path $XpxData 'dump-tree.txt') -ErrorAction SilentlyContinue
     [IO.File]::WriteAllBytes($settingsFile, $settingsBefore)
     Exit-VtIsolation
-    Stop-Tray; Start-Tray
+    Stop-Tray; Start-UserTray
     $shellOk = [bool](Get-Process -Id $shellPid -ErrorAction SilentlyContinue)
     "--- processo della barra intatto: $shellOk; errori: $script:fails$(if ($script:mouseSkipped) { '; ATTENZIONE: prove col mouse in parte saltate (finestra di prova non in primo piano)' })"
     "processi explorer: " + ((Get-Process explorer | ForEach-Object { "$($_.Id)" }) -join ', ') + " (barra: $shellPid); finestre dell'utente invariate: " + ((Get-UserWindowCount) -eq $userWindows -and (Get-UserTabCount) -eq $userTabs)

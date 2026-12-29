@@ -2379,7 +2379,7 @@ namespace xpx::mod
         // Una scheda nuova alla volta: la prossima solo quando quella di prima ha la sua vista dei file (più una breve
         // pausa), o dopo al più 4 s. Due schede nuove create una sopra l'altra fanno cadere Esplora file (accesso a un
         // CShellBrowser non più valido da CExplorerFrame::SelectTab, durante CShellBrowser::CreateViewWindow; vedi
-        // README): succede anche con due clic centrali di fila.
+        // DESIGN-NOTES): succede anche con due clic centrali di fila.
         constexpr ULONGLONG kTimeoutMs = 4000;
         constexpr UINT kSettleMs = 300;
         const ULONGLONG now = GetTickCount64();

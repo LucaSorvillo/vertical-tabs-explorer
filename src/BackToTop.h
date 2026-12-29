@@ -85,6 +85,8 @@ namespace xpx
         HWND m_window = nullptr;   // finestra di Esplora file seguita (in primo piano)
         HWND m_view = nullptr;     // vista dei file della scheda attiva (DirectUIHWND)
         Microsoft::WRL::ComPtr<IUIAutomationScrollPattern> m_scroll;
+        int m_scrollMisses = 0;    // richieste andate a vuoto per questa vista, e quando rifarla
+        ULONGLONG m_scrollRetryAt = 0;
         int m_vbarWidth = 0;       // barre di scorrimento della vista (px), per stare accanto
         int m_hbarHeight = 0;
         RECT m_viewRect{};         // rettangolo della vista quando sono state misurate le barre

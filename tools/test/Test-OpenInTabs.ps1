@@ -16,6 +16,8 @@
       resti aperta o velata; con un file da mostrare l'elemento è selezionato anche nella scheda;
     - la cartella iniziale (in modalità prova la cartella della prova) resti una finestra, come Win+E;
     - con più finestre vada in quella aperta o usata per ultima;
+    - ci vada anche se il velo si accorge della finestra tardi, quando il controllo periodico l'ha già vista ("late" in
+      dev-merge.txt, come a PC carico), senza comparire tra le finestre chiuse da riaprire;
     - con la funzione spenta resti una finestra;
     - senza "external" e con una finestra di prova in primo piano (se Windows lo concede), una finestra nuova resti
       finestra: come Ctrl+N in Esplora file.
@@ -54,9 +56,6 @@ function Get-SelectedNames([int64]$Hwnd, [string]$Folder) {
     $tab = @(Get-ShellTabs | Where-Object { $_.Hwnd -eq $Hwnd -and $_.Path -eq $Folder }) | Select-Object -First 1
     if ($tab) { (@($tab.Item.Document.SelectedItems()) | ForEach-Object { $_.Name }) -join ',' } else { '' }
 }
-$logPath = Join-Path $XpxData 'logs\vtabsexplorer.log'
-function Get-LogCount { if (Test-Path $logPath) { @(Get-Content $logPath -Encoding UTF8).Count } else { 0 } }
-function Get-LogSince([int]$Start) { if (Test-Path $logPath) { @(Get-Content $logPath -Encoding UTF8 | Select-Object -Skip $Start) } }
 $devMerge = Join-Path $XpxData 'dev-merge.txt'
 if (-not ('XpxForeground' -as [type])) {
     Add-Type -Namespace '' -Name XpxForeground -MemberDefinition @"
@@ -99,12 +98,14 @@ $userTabs = Get-UserTabCount
 $userPlacement = Get-UserPlacement
 if (-not $userPlacement) { $userPlacement = New-Placement 1 200 150 1200 800 }
 $explorersBefore = @(Get-Process explorer | ForEach-Object { $_.Id })
-$logStart = Get-LogCount
+$logStart = Get-XpxLogCount
+$lates = 300, 400, 500, 900, 1500 # ms (il controllo periodico passa ogni 500, e aspetta 250 prima di decidere)
 
 try {
+    Use-BuildTray
     Close-TestWindows
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
-    $A, $B, $C, $D, $E, $F, $G, $H, $I | ForEach-Object { New-Item -ItemType Directory -Force $_ | Out-Null }
+    @($A, $B, $C, $D, $E, $F, $G, $H, $I) + @($lates | ForEach-Object { Join-Path $T "L$_" }) | ForEach-Object { New-Item -ItemType Directory -Force $_ | Out-Null }
     Set-Content -LiteralPath (Join-Path $C 'Mostrami.txt') -Value 'prova' -Encoding ASCII
     Set-Content -LiteralPath (Join-Path $C 'Altro.txt') -Value 'prova' -Encoding ASCII
     Set-Content -LiteralPath (Join-Path $I 'Trovami.txt') -Value 'prova' -Encoding ASCII
@@ -116,9 +117,9 @@ try {
     Set-XpxOption 'Tabs' 'OpenInTabs' '1'
     Set-XpxOption 'Debug' 'VerboseLog' '1'
     Set-Content -LiteralPath $devMerge -Value 'external' -Encoding ASCII
-    $trayLogStart = Get-LogCount
+    $trayLogStart = Get-XpxLogCount
     Start-Tray
-    Check 'Tray in modalità prova' (Wait-Until { (Get-LogSince $trayLogStart) -match 'Modalità prova' } 6000)
+    Check 'Tray in modalità prova' (Wait-Until { (Get-XpxLogSince $trayLogStart) -match 'Modalità prova' } 6000)
 
     # 1) Prima finestra di prova: nessuna finestra di prova in cui metterla, resta una finestra
     $w1 = Open-TestWindow $A
@@ -134,7 +135,8 @@ try {
     Check 'explorer.exe <cartella>: in una scheda della finestra aperta' $ok ("schede [{0}] dopo {1} ms" -f (Names $w1), $ms)
     Start-Sleep -Milliseconds 800
     Check '  è la scheda attiva' ((Get-ActiveTabName $w1) -eq 'B') ("attiva: {0}" -f (Get-ActiveTabName $w1))
-    Check '  nessuna finestra in più, nessuna velata' (@(Get-TestWindows).Count -eq 1 -and (Veiled-Count) -eq 0) ("finestre di prova {0}, velate {1}" -f @(Get-TestWindows).Count, (Veiled-Count))
+    # (si aspetta: la finestra che Esplora file prepara in anticipo, nascosta, può essere appena nata, e resta velata al più 3 s)
+    Check '  nessuna finestra in più, nessuna velata' (@(Get-TestWindows).Count -eq 1 -and (Wait-Until { (Veiled-Count) -eq 0 } 5000)) ("finestre di prova {0}, velate {1}" -f @(Get-TestWindows).Count, (Veiled-Count))
     $fg = [int64][XpxKit]::GetForegroundWindow()
     Write-Host ("  (in primo piano la finestra con la scheda: {0})" -f ($fg -eq $w1))
 
@@ -181,6 +183,24 @@ try {
     }
     else { Write-Host '  (prima finestra non portata in primo piano: caso "usata per ultima" saltato)' }
 
+    # 8b) Velo in ritardo, come a PC carico: il controllo periodico vede la finestra per primo (ritardi brevi) o l'ha già messa
+    # nella sessione (ritardi lunghi). Fino alla 1.7.0 qui restava una finestra, e ogni tanto anche senza ritardo.
+    $from = Get-XpxLogCount
+    $inTab = foreach ($late in $lates) {
+        Set-Content -LiteralPath $devMerge -Value "external late $late" -Encoding ASCII
+        (Get-Item -LiteralPath $settingsFile).LastWriteTime = Get-Date # la tray rilegge le impostazioni, e con loro dev-merge.txt
+        Start-Sleep -Milliseconds 1200
+        Open-External "`"$(Join-Path $T "L$late")`""
+        $ok = Wait-Until { (Names $w1) -match ",L$late$" -and @(Get-TestWindows).Count -eq 2 } (8000 + $late)
+        if ($ok) { $late }
+        else { foreach ($h in @(Get-TestWindows | Where-Object { $_ -notin $w1, $w2 })) { Close-Window $h } } # (così la prossima parte da due finestre)
+    }
+    Check 'Velo in ritardo: comunque in una scheda' (@($inTab).Count -eq $lates.Count) ("con ritardi di {0} ms: riuscite {1}" -f ($lates -join ', '), $(if ($inTab) { $inTab -join ', ' } else { 'nessuna' }))
+    Start-Sleep -Milliseconds 1200
+    $listed = @((Get-XpxLogSince $from) -match 'ricordata una finestra').Count
+    Check '  nessuna tra le finestre chiuse da riaprire' ($listed -eq 0) "$listed"
+    Set-Content -LiteralPath $devMerge -Value 'external' -Encoding ASCII
+
     # 9) Funzione spenta: resta una finestra
     Set-XpxOption 'Tabs' 'OpenInTabs' '0'
     Start-Sleep -Milliseconds 1200 # la tray rilegge le impostazioni
@@ -204,7 +224,7 @@ try {
     else { Write-Host '  (prima finestra non portata in primo piano: caso "Ctrl+N" saltato)' }
 
     "--- log della tray:"
-    Get-LogSince $logStart | Where-Object { $_ -match 'Cartella aperta da|scheda|Velo:' } |
+    Get-XpxLogSince $logStart | Where-Object { $_ -match 'Cartella aperta da|scheda|Velo:' } |
         ForEach-Object { '  ' + ($_ -replace '^2026-\d\d-\d\d ', '' -replace [regex]::Escape($T), '<prova>') }
 }
 catch {
@@ -216,7 +236,7 @@ finally {
     if ($settingsBefore) { [IO.File]::WriteAllBytes($settingsFile, $settingsBefore) }
     Remove-Item -LiteralPath $XpxDevFilter -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
-    Stop-Tray; Start-Tray
+    Stop-Tray; Start-UserTray
     Check 'Finestre dell''utente non toccate' ((Get-UserWindowCount) -eq $userWindows -and (Get-UserTabCount) -eq $userTabs) ("finestre {0}, schede {1}" -f (Get-UserWindowCount), (Get-UserTabCount))
     Check 'Nessuna finestra resta invisibile' ((Veiled-Count) -eq 0) ("velate: {0}" -f (Veiled-Count))
     $extra = @(Get-Process explorer | Where-Object { $explorersBefore -notcontains $_.Id })

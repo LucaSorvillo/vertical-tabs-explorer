@@ -19,6 +19,10 @@ namespace xpx
     // della sessione non lo creano. --exit --keep-mods (compilazione, prove) esce senza crearlo.
     inline constexpr wchar_t kTrayExitedFile[] = L"tray-exited.txt";
 
+    // Proprietà che la mod mette sulla finestra di Esplora file: un numero che cambia ogni volta che una scheda compare,
+    // sparisce o cambia posto. Finché resta uguale la tray non rilegge l'ordine delle schede (vedi Explorer::OrderTabs).
+    inline constexpr wchar_t kTabsVersionProp[] = L"VTabsExplorer.TabsVersion";
+
     // Lingua dei testi dell'app (menu e avvisi della tray, menu e suggerimenti della mod): l'italiano se la lingua
     // di visualizzazione di Windows dell'utente è l'italiano, altrimenti l'inglese. Si legge una volta per
     // processo: cambiare la lingua di Windows richiede di disconnettersi.

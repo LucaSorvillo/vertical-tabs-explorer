@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(VTabsExplorer VERSION 1.7.0 LANGUAGES CXX RC)
+project(VTabsExplorer VERSION 1.8.0 LANGUAGES CXX RC)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "VTabsExplorer va compilato a 64 bit (x64).")
@@ -65,9 +65,15 @@ add_executable(VTabsExplorer WIN32
     src/Settings.cpp
     src/TabColorFiles.cpp
     src/TrayIcon.cpp
+    src/UpdateDialog.cpp
+    src/Updater.cpp
     src/Veil.cpp
     src/Worker.cpp
     src/VTabsExplorer.rc
     src/VTabsExplorer.manifest)
-target_link_libraries(VTabsExplorer PRIVATE user32 shell32 shlwapi gdi32 advapi32 ole32 oleaut32 uuid crypt32 gdiplus comctl32 uxtheme)
+target_link_libraries(VTabsExplorer PRIVATE user32 shell32 shlwapi gdi32 advapi32 ole32 oleaut32 uuid crypt32 gdiplus comctl32 uxtheme dwmapi winhttp bcrypt version)
+# Legge dati dalla rete (update.txt, installer): con Control Flow Guard e lo shadow stack del processore. La mod no: gira nel
+# processo di Esplora file, con le sue regole.
+target_compile_options(VTabsExplorer PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/guard:cf>)
+target_link_options(VTabsExplorer PRIVATE /GUARD:CF /CETCOMPAT)
 add_dependencies(VTabsExplorer VTabsExplorerMod)

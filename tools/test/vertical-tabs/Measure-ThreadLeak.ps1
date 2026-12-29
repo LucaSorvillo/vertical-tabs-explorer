@@ -48,6 +48,7 @@ $userWindows = Get-UserWindowCount
 $T = $XpxTestRoot
 $started = @()
 try {
+    Use-BuildTray
     Enter-VtIsolation
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
     'A', 'B' | ForEach-Object { New-Item -ItemType Directory -Force (Join-Path $T $_) | Out-Null }
@@ -95,7 +96,7 @@ try {
         }
         $orphans = Get-OrphanThreads $sepPid
         "{0,-8}: mod {1}, schede verticali {2}, thread di finestre chiuse ancora vivi: {3}" -f $config, $mod, $(if ($features -match 'vt') { $attached } else { '-' }), $orphans.Count
-        Get-Content (Join-Path $XpxData 'logs\mod.log') -Encoding UTF8 -Tail 400 | Where-Object { $_ -match "\[$sepPid[:\]]" -and $_ -match 'Agganci|Ricerca|Nuova finestra|chiusa|errore' } |
+        Get-Content (Join-Path $XpxData 'logs\mod.log') -Encoding UTF8 -Tail 400 | Where-Object { $_ -match "\[ *$sepPid[:\]]" -and $_ -match 'Agganci|Ricerca|Nuova finestra|chiusa|errore' } |
             ForEach-Object { '    ' + $_.Substring(11) }
     }
 }
@@ -111,6 +112,6 @@ finally {
     Remove-Item -LiteralPath $XpxDevFilter -ErrorAction SilentlyContinue
     [IO.File]::WriteAllBytes($settingsFile, $settingsBefore)
     Exit-VtIsolation
-    Stop-Tray; Start-Tray
+    Stop-Tray; Start-UserTray
     "finestre dell'utente invariate: " + ((Get-UserWindowCount) -eq $userWindows)
 }

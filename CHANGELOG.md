@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.8.0 — 2026-12-29
+
+- The app now **checks for a new version when it starts**. If there is one, a window says what's new and asks.
+  **Update now** downloads and installs it: the app restarts by itself, and your File Explorer windows stay open.
+  **Later** asks again at the next start; until then, the first item of the tray menu is "Update to version …". The
+  window doesn't take the keyboard away, and it waits while a program is full screen.
+- New tray option **Check for updates at startup**, on by default. The check sends nothing about you or your folders
+  (see [Privacy](README.md#privacy)); with the option off, the app makes no connection at all.
+- Every release now comes with a signed description of its setup: the app installs an update only if that signature and
+  the SHA-256 hash of the file are right.
+- Older versions can't offer this update: run the setup by hand, one last time.
+- The app's executable now names its publisher and the project's page, and is built with Control Flow Guard and CET.
+- Fixed: after an update, the module of the previous version could stay in the open windows until File Explorer restarted. The
+  app now waits for it to leave, then loads its own.
+- Fixed: **Exit** could leave the app's module inside File Explorer: with no window open, or after Windows had unloaded
+  one of its own libraries. If the version you have now is already stuck like that, the open windows keep its vertical
+  tabs after this update, and a notification asks you to restart the PC (or File Explorer), just this once.
+- Fixed: File Explorer could crash, and close all its windows, when a window with several tabs became active while it
+  was closing, for example when several windows were closed at once. It's a Windows bug, and it happens without the
+  app too; with the vertical tabs or the folders bar on, it doesn't anymore.
+- Fixed: File Explorer could slowly take up hundreds of megabytes more memory. In rare cases Windows' accessibility stops
+  answering for a window, and from then on every question about its tabs leaves something in memory. The app kept
+  asking; now it asks only when the tabs have changed, and less and less often if nothing answers.
+- Fixed: in a window like that, the vertical tabs didn't come back when the app was started again or updated.
+- Fixed: now and then a folder opened by another program stayed in a window of its own instead of opening in a tab,
+  mostly with the PC busy.
+- A tab moved to another place in the column is saved in the session at once.
+- The vertical tabs and the folders bar appear a couple of seconds sooner after the app starts.
+
 ## 1.7.0 — 2026-12-28
 
 - New in the tray menu: **Recently closed windows**. It lists the windows you closed, the latest first: how many tabs

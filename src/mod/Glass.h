@@ -10,16 +10,14 @@ namespace xpx::mod::glass
     // accorcia fino al suo bordo.
     //
     // La zona la imposta ExplorerFrame.dll, che importa la funzione con il caricamento ritardato (delay-load): un aggancio
-    // nella sua tabella delle importazioni ritardate (e in quella di ieframe.dll, che la usa anche lei) ricorda ogni
-    // richiesta e, se per quella finestra c'è un limite, ne accorcia il margine superiore. Le richieste delle finestre
-    // senza limite passano invariate.
+    // nella sua tabella delle importazioni ritardate ricorda ogni richiesta e, se per quella finestra c'è un limite, ne
+    // accorcia il margine superiore. Le richieste delle finestre senza limite passano invariate.
 
-    // Installa gli agganci nei moduli già caricati (si può richiamare: aggancia solo quelli nuovi; la DLL non viene mai
-    // scaricata). true se almeno un aggancio è attivo.
+    // Installa l'aggancio, se ExplorerFrame.dll è già caricata (si può richiamare: installato, non fa niente). true se è attivo.
     bool Install();
     bool Hooked();
-    // Scaricamento della mod: rimette le importazioni di prima. false se una voce non è più la nostra (la DLL non si
-    // scarica). Le finestre devono aver già tolto il loro limite (WindowLayout::Detach).
+    // Scaricamento della mod: rimette l'importazione di prima. false se la voce non è più la nostra (la DLL non si scarica). Le
+    // finestre devono aver già tolto il loro limite (WindowLayout::Detach).
     bool Uninstall();
     // Chiamate dentro l'aggancio in questo momento.
     int InFlight();

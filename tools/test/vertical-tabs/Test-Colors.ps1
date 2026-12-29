@@ -37,11 +37,12 @@ function Get-PanelRows([int64]$Main) {
     @($XAE::FromHandle([IntPtr]$panel).FindAll($XTS::Descendants, (New-Object Windows.Automation.PropertyCondition($XAE::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem))) |
             Sort-Object { $_.Current.BoundingRectangle.Y })
 }
-# Righe del pannello come "Nome:colore" (colore dallo stato per l'accessibilità, "Colore: Rosso")
+# Righe del pannello come "Nome:colore" (colore dallo stato per l'accessibilità, "Colore: Rosso" o "Color: Red")
+$colorNames = @{ (Ui 'Red' 'Rosso') = 'Rosso'; (Ui 'Blue' 'Blu') = 'Blu'; (Ui 'Green' 'Verde') = 'Verde' }
 function Format-PanelColors([int64]$Main) {
     (@(Get-PanelRows $Main | ForEach-Object {
                 $status = $_.Current.ItemStatus
-                $_.Current.Name + $(if ($status -match '^Colore: (.+)$') { ':' + $Matches[1] } else { '' })
+                $_.Current.Name + $(if ($status -match (Ui '^Color: (.+)$' '^Colore: (.+)$')) { ':' + $colorNames[$Matches[1]] } else { '' })
             }) -join ',')
 }
 # Sessione di prova salvata dalla tray: "A:blue|B|C:green" (cartella e colore di ogni scheda, in ordine)
@@ -67,15 +68,6 @@ function Read-ColorFile([string]$Kind, [int64]$Main) {
 function Get-Popup([uint32]$ProcessId, $Before) {
     @([ColorKit]::WindowsOf($ProcessId) | Where-Object { [XpxKit]::IsWindowVisible($_) -and $Before -notcontains [int64]$_ })
 }
-function Find-MenuItem($Roots, [string]$Name) {
-    foreach ($r in $Roots) {
-        $found = $XAE::FromHandle($r).FindFirst($XTS::Descendants, (New-Object Windows.Automation.AndCondition(
-                    (New-Object Windows.Automation.PropertyCondition($XAE::ControlTypeProperty, [Windows.Automation.ControlType]::MenuItem)),
-                    (New-Object Windows.Automation.PropertyCondition($XAE::NameProperty, $Name)))))
-        if ($found) { return $found }
-    }
-    $null
-}
 # Il menu contestuale nativo aperto dal pannello sulla riga indicata ha "Colore scheda" come ultima voce?
 # (il menu si chiude con il comando di prova closemenu). Il sottomenu dei colori si prova con il mouse
 # vero (Test-Mouse.ps1): l'"Espandi" di UI Automation su quella voce chiude tutto il menu.
@@ -91,26 +83,7 @@ function Test-ColorMenu([int64]$Main, [uint32]$ProcessId, [int]$Index) {
     Send-ModCommand ('{0:x} closemenu' -f $Main)
     $closed = Wait-Until { @(Get-Popup $ProcessId $before).Count -eq 0 } 2000
     "    voci: " + ($items -join ' | ') + "; menu chiuso: $closed"
-    $items.Count -ge 2 -and $items[-1] -eq 'Colore scheda' -and $items -contains 'Chiudi scheda' -and $closed
-}
-# "Colore scheda" -> colore, dal menu contestuale nativo aperto dal pannello sulla riga indicata
-function Set-ColorFromMenu([int64]$Main, [uint32]$ProcessId, [int]$Index, [string]$ColorName) {
-    $before = @([ColorKit]::WindowsOf($ProcessId) | Where-Object { [XpxKit]::IsWindowVisible($_) } | ForEach-Object { [int64]$_ })
-    Send-ModCommand ('{0:x} menu {1}' -f $Main, $Index)
-    Start-Sleep -Milliseconds 400
-    $popups = Get-Popup $ProcessId $before
-    $sub = Find-MenuItem $popups 'Colore scheda'
-    if (-not $sub) { foreach ($p in $popups) { [void][ColorKit]::PostMessage($p, 0x0100, [IntPtr]0x1B, [IntPtr]::Zero) }; return $false }
-    $sub.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-    Start-Sleep -Milliseconds 400
-    $popups = Get-Popup $ProcessId $before
-    $item = Find-MenuItem $popups $ColorName
-    if (-not $item) { foreach ($p in $popups) { [void][ColorKit]::PostMessage($p, 0x0100, [IntPtr]0x1B, [IntPtr]::Zero) }; return $false }
-    $patterns = $item.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }
-    if ($patterns -contains 'InvokePatternIdentifiers.Pattern') { $item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
-    else { $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() }
-    Start-Sleep -Milliseconds 400
-    $true
+    $items.Count -ge 2 -and $items[-1] -eq (Ui 'Tab color' 'Colore scheda') -and $items -contains (Ui 'Close tab' 'Chiudi scheda') -and $closed
 }
 function Save-MaskedShot([int64]$Main, [string]$Path) {
     $r = New-Object ColorKit+RECT; [void][ColorKit]::GetWindowRect([IntPtr]$Main, [ref]$r)
@@ -138,6 +111,7 @@ $shot = Join-Path $env:TEMP 'xpx-shots'
 $sepPid = 0
 $restored = 0
 try {
+    Use-BuildTray
     Enter-VtIsolation # le finestre dell'utente restano come sono per tutta la prova
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
     'A', 'B', 'C' | ForEach-Object { New-Item -ItemType Directory -Force (Join-Path $T $_) | Out-Null }
@@ -150,7 +124,7 @@ try {
     Set-XpxOption 'NavBar' 'Enabled' '0' # la barra delle cartelle ha la sua prova (Test-NavBar): qui senza
     Set-XpxOption 'VerticalTabs' 'Collapsed' '0'
     Start-Tray
-    Wait-Until { (Get-XpxLog 3) -match 'Modalità prova' } 6000 | Out-Null
+    Wait-Until { Test-DevTray } 6000 | Out-Null
 
     Start-Process explorer.exe -ArgumentList "/separate,`"$(Join-Path $T 'A')`""
     Wait-Until { @(Get-TestWindows).Count -ge 1 } 8000 | Out-Null
@@ -240,6 +214,6 @@ finally {
     Remove-Item -LiteralPath $XpxDevFilter, (Join-Path $XpxData 'mod-command.txt') -ErrorAction SilentlyContinue
     [IO.File]::WriteAllBytes($settingsFile, $settingsBefore)
     Exit-VtIsolation
-    Stop-Tray; Start-Tray
+    Stop-Tray; Start-UserTray
     "processi explorer: " + ((Get-Process explorer | ForEach-Object { "$($_.Id)" }) -join ', ') + " (barra: $shellPid); finestre dell'utente invariate: " + ((Get-UserWindowCount) -eq $userWindows)
 }

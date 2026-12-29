@@ -373,7 +373,7 @@ function Get-Cursor { $p = New-Object NavMouse+POINT; [void][NavMouse]::GetCurso
 function Move-To([int]$X, [int]$Y, [int]$Tolerance = 6) {
     if ($script:LastCursor) {
         $c = Get-Cursor
-        if ([math]::Abs($c.X - $script:LastCursor.X) -gt $Tolerance -or [math]::Abs($c.Y - $script:LastCursor.Y) -gt $Tolerance) {
+        if (-not (Test-OwnCursor $c $Tolerance)) {
             [NavMouse]::mouse_event(0x04, 0, 0, 0, [IntPtr]::Zero)
             throw ("GUARDIA: mouse mosso dall'esterno (atteso {0},{1}, trovato {2},{3})." -f $script:LastCursor.X, $script:LastCursor.Y, $c.X, $c.Y)
         }
@@ -386,6 +386,7 @@ function Move-To([int]$X, [int]$Y, [int]$Tolerance = 6) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     do { Start-Sleep -Milliseconds 2; $c = Get-Cursor } while (($c.X -ne $X -or $c.Y -ne $Y) -and $sw.ElapsedMilliseconds -lt 400)
     $script:LastCursor = $c
+    Add-CursorTrail $c
 }
 function Mouse-Down { $c = Get-Cursor; Assert-Ours $c.X $c.Y 'pressione'; [NavMouse]::mouse_event(0x02, 0, 0, 0, [IntPtr]::Zero) }
 function Mouse-Up { [NavMouse]::mouse_event(0x04, 0, 0, 0, [IntPtr]::Zero) }
@@ -495,6 +496,7 @@ $pinsSaved = $false
 $sizerSaved = $false
 $sizerBefore = $null
 try {
+    Use-BuildTray
     Enter-VtIsolation # le finestre dell'utente restano come sono per tutta la prova
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
     # Nessun gruppo (file dei gruppi del processo di prova, vedi Test-NavGroups.ps1): le voci sono quelle del riquadro
@@ -504,11 +506,12 @@ try {
     Remove-Item -LiteralPath $XpxDevSession, $XpxDevArm -ErrorAction SilentlyContinue
     [IO.File]::WriteAllText($XpxDevFilter, $T, (New-Object Text.UTF8Encoding $false))
     Set-XpxOption 'Session' 'RestoreOnOpen' '0'
+    Set-XpxOption 'NavBar' 'HoverOpen' '0'
     Set-XpxOption 'VerticalTabs' 'SkipShellProcess' '1' # prima di Enabled: la tray non entra mai nel processo principale
     Set-XpxOption 'VerticalTabs' 'Enabled' '1'
     Set-XpxOption 'NavBar' 'Enabled' '1'
     Start-Tray
-    Wait-Until { (Get-XpxLog 3) -match 'Modalità prova' } 6000 | Out-Null
+    Wait-Until { Test-DevTray } 6000 | Out-Null
 
     $logStart = LogCount
     Start-Process explorer.exe -ArgumentList "/separate,`"$(Join-Path $T 'A')`""
@@ -749,7 +752,7 @@ try {
       "--- mouse vero nella finestra di prova (non toccare il mouse per circa 40 secondi)"
       $script:GuardWindow = [IntPtr]$w
       try {
-        [void][NavMouse]::SetForegroundWindow([IntPtr]$w)
+        Set-TestForeground $w
         Start-Sleep -Milliseconds 500
         # 1) Nella barra: la prima trascinata oltre la metà della seconda → 3,2,1; nessuna cartella aperta
         $pathsBefore = (Get-ActivePath $w).Paths -join '|'
@@ -901,14 +904,14 @@ try {
     $sw = Switch-NavPane $w
     Check '  riacceso anche in B: barra di nuovo in tutte le schede' ($sw.Before -eq 'Off' -and $sw.Ms -ge 0) "menu: $($sw.Before), visibile dopo $($sw.Ms) ms"
 
-    # Finestra stretta: meno voci nella barra, le altre nel menu
-    Move-TestWindow $w 80 60 760 700
-    Start-Sleep -Milliseconds 1500
-    $narrow = @(Get-BarButtons (Get-Islands $w).Bar | Where-Object { $_.Current.Name -ne (Ui 'More folders' 'Altre cartelle') }).Count
-    Check 'finestra più stretta: meno voci nella barra' ($narrow -gt 0 -and $narrow -lt $inBar.Count) "$narrow invece di $($inBar.Count)"
-    Move-TestWindow $w 80 60 1100 700
-    Start-Sleep -Milliseconds 1500
-    Check '  più larga: tornano' (@(Get-BarButtons (Get-Islands $w).Bar | Where-Object { $_.Current.Name -ne (Ui 'More folders' 'Altre cartelle') }).Count -eq $inBar.Count)
+    # Finestra stretta: meno voci nella barra, le altre nel menu (si riconta: le prove col mouse hanno cambiato l'ordine)
+    $counts = foreach ($width in 1100, 760, 1100) {
+        Move-TestWindow $w 80 60 $width 700
+        Start-Sleep -Milliseconds 1500
+        @(Get-BarButtons (Get-Islands $w).Bar | Where-Object { $_.Current.Name -ne (Ui 'More folders' 'Altre cartelle') }).Count
+    }
+    Check 'finestra più stretta: meno voci nella barra' ($counts[1] -gt 0 -and $counts[1] -lt $counts[0]) "$($counts -join ', ')"
+    Check '  più larga: tornano' ($counts[2] -eq $counts[0]) "$($counts -join ', ')"
 
     # Spenta: tutto come prima (riquadro nativo, contenuto sotto l'intestazione)
     $before = LogCount
@@ -980,7 +983,7 @@ finally {
     Remove-Item -LiteralPath $XpxDevFilter, (Join-Path $XpxData 'mod-command.txt'), (Join-Path $XpxData 'dump-tree.txt'), (Join-Path $XpxData 'navbar-groups-test.json') -ErrorAction SilentlyContinue
     [IO.File]::WriteAllBytes($settingsFile, $settingsBefore)
     Exit-VtIsolation
-    Stop-Tray; Start-Tray
+    Stop-Tray; Start-UserTray
     $shellOk = [bool](Get-Process -Id $shellPid -ErrorAction SilentlyContinue)
     "--- processo della barra intatto: $shellOk; errori: $script:fails$(if ($script:mouseSkipped) { '; ATTENZIONE: prove col mouse in parte saltate (finestra di prova non in primo piano)' })"
     "processi explorer: " + ((Get-Process explorer | ForEach-Object { "$($_.Id)" }) -join ', ') + " (barra: $shellPid); finestre dell'utente invariate: " + ((Get-UserWindowCount) -eq $userWindows -and (Get-UserTabCount) -eq $userTabs)

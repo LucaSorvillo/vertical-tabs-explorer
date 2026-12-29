@@ -37,6 +37,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace xpx
@@ -61,8 +62,8 @@ namespace xpx
         // Durante un ripristino: si velano tutte le finestre nuove.
         void SetRestoring(bool restoring);
         // Cartelle in una scheda (vedi sopra): candidate le finestre nuove aperte da un altro programma. forceExternal
-        // (modalità prova): ogni finestra nuova conta come aperta da un altro programma.
-        void SetMergeArmed(bool armed, bool forceExternal = false);
+        // (modalità prova): ogni finestra nuova conta come aperta da un altro programma; lateMs: vedi DevMerge.
+        void SetMergeArmed(bool armed, bool forceExternal = false, DWORD lateMs = 0);
         // Candidate già comparse (in attesa del Worker).
         std::vector<HWND> MergeCandidates() const;
         bool IsMergeCandidate(HWND window) const;
@@ -104,7 +105,9 @@ namespace xpx
         bool IsExternalRequest(HWND window) const;
         static bool OtherFrameOpen(HWND window);
         void OnForeground(HWND window, ULONGLONG when);
-        bool Cover(HWND window, bool shown);
+        // merge: la finestra diventa anche candidata a una scheda. Nello stesso momento: il Worker non deve mai vederla velata
+        // e non ancora candidata (le toglierebbe il velo, e resterebbe una finestra).
+        bool Cover(HWND window, bool shown, bool merge = false);
         static void Uncover(HWND window);
 
         std::function<void()> m_onShown;
@@ -114,12 +117,13 @@ namespace xpx
         std::atomic<bool> m_restoring{ false };
         std::atomic<bool> m_mergeArmed{ false };
         std::atomic<bool> m_forceExternal{ false };
+        std::atomic<DWORD> m_lateMs{ 0 };
 
         mutable std::mutex m_lock;
         std::wstring m_marker;
         std::unordered_map<HWND, Entry> m_entries;
         std::unordered_map<HWND, ULONGLONG> m_destroyed; // finestre distrutte di recente e quando
-        std::unordered_map<HWND, ULONGLONG> m_candidates; // da portare in una scheda (e da quando)
+        std::unordered_set<HWND> m_candidates;            // da portare in una scheda
         std::unordered_map<HWND, ULONGLONG> m_activated;  // finestre di Esplora file: ultima volta in primo piano
         HWND m_foreground = nullptr;                      // finestra principale in primo piano adesso...
         HWND m_previousForeground = nullptr;              // ...e quella prima

@@ -23,6 +23,8 @@ function Ui([string]$English, [string]$Italian) { if ($XpxItalianUi) { $Italian 
 $XpxRepo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 # (XPX_TEST_EXE: un'altra build della tray, per confrontare il comportamento di due versioni con la stessa prova)
 $XpxExe = if ($env:XPX_TEST_EXE) { $env:XPX_TEST_EXE } else { Join-Path $XpxRepo 'build\bin\VTabsExplorer.exe' }
+# La copia in uso quando comincia la prova (di solito quella installata): vedi Use-BuildTray e Start-UserTray
+$XpxUserTray = (Get-Process VTabsExplorer -ErrorAction SilentlyContinue | Select-Object -First 1).Path
 $XpxData = Join-Path $env:LOCALAPPDATA 'VTabsExplorer'
 $XpxTestRoot = Join-Path $env:TEMP 'xpx-test'
 $XpxDevFilter = Join-Path $XpxData 'dev-filter.txt'
@@ -79,6 +81,14 @@ public static IntPtr FindDescendant(IntPtr root, string cls) {
 [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
 [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint vk);
 [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int id);
+[StructLayout(LayoutKind.Sequential, Size = 40)] public struct NoInput { }
+[DllImport("user32.dll")] static extern uint SendInput(uint count, NoInput[] inputs, int size);
+[DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+// Porta la finestra davanti a tutte. Windows lo concede a chi ha mandato l'ultimo input: ne manda uno vuoto.
+public static bool Activate(IntPtr h) {
+  if (GetForegroundWindow() == h) return true;
+  SendInput(1, new NoInput[1], 40); SetForegroundWindow(h);
+  System.Threading.Thread.Sleep(100); return GetForegroundWindow() == h; }
 '@
 }
 [XpxKit]::SetThreadDpiAwarenessContext([IntPtr](-4)) | Out-Null # coordinate fisiche, come VTabsExplorer
@@ -389,9 +399,29 @@ function Close-Window([int64]$Hwnd, [switch]$NoWait) {
         [XpxKit]::PostMessage([IntPtr]$Hwnd, 0x0112, [IntPtr]0xF060, [IntPtr]::Zero) | Out-Null
     }
 }
+# Guardia del mouse vero: questa posizione l'abbiamo mandata noi, l'ultima o una poco prima? Se no, il mouse l'ha mosso l'utente. (Con
+# il Desktop remoto il client rimanda indietro ogni posizione che riceve: per un attimo il cursore torna a quella precedente.)
+$XpxTrail = New-Object 'Collections.Generic.List[object]'
+function Add-CursorTrail($Point) {
+    $XpxTrail.Add([pscustomobject]@{ X = $Point.X; Y = $Point.Y; At = [DateTime]::UtcNow })
+    while ($XpxTrail.Count -gt 20) { $XpxTrail.RemoveAt(0) }
+}
+function Test-OwnCursor($Point, [int]$Tolerance) {
+    $last = $XpxTrail.Count - 1
+    for ($i = $last; $i -ge 0; $i--) {
+        $sent = $XpxTrail[$i]
+        if ($i -lt $last -and ([DateTime]::UtcNow - $sent.At).TotalSeconds -gt 2) { break }
+        if ([math]::Abs($Point.X - $sent.X) -le $Tolerance -and [math]::Abs($Point.Y - $sent.Y) -le $Tolerance) { return $true }
+    }
+    $false
+}
+# Porta davanti la finestra di prova, prima di usare il mouse vero
+function Set-TestForeground([int64]$Hwnd) {
+    if (-not (Wait-Until { [XpxKit]::Activate([IntPtr]$Hwnd) } 5000)) { throw 'la finestra di prova non va in primo piano' }
+}
+# Una alla volta: se una finestra con più schede diventa attiva mentre si chiude (perché se ne è appena chiusa un'altra) Esplora file
+# cade, e con lui le finestre dell'utente. La mod lo evita (WindowLayout.cpp, t_closing), ma nelle prove può non esserci.
 function Close-TestWindows {
-    foreach ($h in Get-TestWindows) { Close-Window $h -NoWait }
-    Wait-Until { @(Get-TestWindows).Count -eq 0 } 8000 | Out-Null
     foreach ($h in Get-TestWindows) { Close-Window $h }
 }
 function Get-Placement([int64]$Hwnd) {
@@ -430,8 +460,7 @@ function Get-UserPlacement {
 function Close-TestWindowsAs($Placement) {
     $windows = @(Get-TestWindows)
     if ($windows.Count -eq 0) { return }
-    foreach ($h in $windows | Select-Object -SkipLast 1) { Close-Window $h -NoWait }
-    Wait-Until { @(Get-TestWindows).Count -le 1 } 8000 | Out-Null
+    foreach ($h in $windows | Select-Object -SkipLast 1) { Close-Window $h }
     $last = $windows[-1]
     if ($Placement) {
         $p = $Placement
@@ -529,18 +558,34 @@ function Test-HotkeyHeld {
     if ($ok) { [XpxKit]::UnregisterHotKey([IntPtr]::Zero, 9911) | Out-Null }
     -not $ok
 }
-function Get-XpxLog([int]$N = 30) {
-    $path = Join-Path $XpxData 'logs\vtabsexplorer.log'
-    if (Test-Path $path) { Get-Content $path -Encoding UTF8 -Tail $N }
+function Get-XpxLog([int]$N = 30) { @(Get-XpxLogLines | Select-Object -Last $N) }
+$XpxLogBeforeTray = 0
+function Start-Tray([string]$Path = $XpxExe) {
+    if (Get-Process VTabsExplorer -ErrorAction SilentlyContinue) { return }
+    $script:XpxLogBeforeTray = Get-XpxLogCount
+    Start-Process -FilePath $Path -WorkingDirectory (Split-Path $Path)
+    Start-Sleep -Seconds 2
 }
-function Start-Tray {
-    if (-not (Get-Process VTabsExplorer -ErrorAction SilentlyContinue)) { Start-Process -FilePath $XpxExe -WorkingDirectory (Split-Path $XpxExe); Start-Sleep -Seconds 2 }
-}
+# La tray avviata con Start-Tray è in modalità prova? (Le ultime righe non bastano: con il log dettagliato scorrono via.)
+function Test-DevTray { [bool]((Get-XpxLogSince $XpxLogBeforeTray) -match 'Modalità prova') }
 # Solo per riavviarla: la mod nelle finestre aperte resta accesa (--keep-mods; "Esci" la spegnerebbe).
 function Stop-Tray {
     & $XpxExe --exit --keep-mods
     Wait-Until { -not (Get-Process VTabsExplorer -ErrorAction SilentlyContinue) } 8000 | Out-Null
 }
+# Le DLL della mod caricate adesso in Esplora file
+function Get-LoadedMods { @(Get-Process explorer -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Modules } catch {} } | Where-Object { $_.ModuleName -eq 'VTabsExplorerMod.dll' } | ForEach-Object { $_.FileName }) }
+# Si provano la tray e la mod della build. Va all'inizio di ogni prova, prima di isolarla: se l'utente usa un'altra copia le si dà
+# il cambio, e nelle sue finestre entra la mod della build con tutto com'era (ogni tray mette la sua).
+function Use-BuildTray {
+    if (-not $XpxUserTray -or $XpxUserTray -eq $XpxExe) { return }
+    $before = @(Get-LoadedMods)
+    Stop-Tray
+    Start-Tray
+    Wait-Until { $now = @(Get-LoadedMods); $now.Count -ge $before.Count -and -not ($now | Where-Object { $_ -in $before }) } 20000 | Out-Null
+}
+# Alla fine, a tray ferma: riparte la copia dell'utente, che rimette la sua mod
+function Start-UserTray { Start-Tray $(if ($XpxUserTray) { $XpxUserTray } else { $XpxExe }) }
 
 function Rect([int64]$Hwnd) { $p = Get-Placement $Hwnd; '{0},{1},{2},{3}' -f $p.rcNormal.Left, $p.rcNormal.Top, $p.rcNormal.Right, $p.rcNormal.Bottom }
 # Esegue un'azione che apre finestre di Esplora file osservando come compaiono (con il segnale che in
@@ -572,10 +617,20 @@ function Format-Appearance($Appearance) {
             $(if ($_.Veiled) { 'velata per {0:N1} s' -f (($_.VeiledUntilMs - $_.FirstSeenMs) / 1000) } else { 'mai velata' }), $_.VisibleIncompleteMs
         }) -join '; '
 }
-# Righe del registro della tray, per guardare solo quelle scritte da un certo punto in poi
+# Righe del registro della tray, per guardare solo quelle scritte da un certo punto in poi. A 1 MB il registro ruota (quello pieno
+# diventa .old): se capita durante la prova, quelle di prima si leggono da lì, così i conteggi tornano.
 $XpxLogPath = Join-Path $XpxData 'logs\vtabsexplorer.log'
-function Get-XpxLogCount { if (Test-Path $XpxLogPath) { @(Get-Content $XpxLogPath -Encoding UTF8).Count } else { 0 } }
-function Get-XpxLogSince([int]$From) { if (Test-Path $XpxLogPath) { @(Get-Content $XpxLogPath -Encoding UTF8 | Select-Object -Skip $From) } }
+$XpxLogFirst = if (Test-Path $XpxLogPath) { Get-Content $XpxLogPath -Encoding UTF8 -TotalCount 1 }
+function Get-XpxLogLines {
+    $lines = @(if (Test-Path $XpxLogPath) { Get-Content $XpxLogPath -Encoding UTF8 })
+    if ($XpxLogFirst -and $lines[0] -ne $XpxLogFirst -and (Test-Path "$XpxLogPath.old")) {
+        $old = @(Get-Content "$XpxLogPath.old" -Encoding UTF8)
+        if ($old[0] -eq $XpxLogFirst) { $lines = $old + $lines }
+    }
+    $lines
+}
+function Get-XpxLogCount { @(Get-XpxLogLines).Count }
+function Get-XpxLogSince([int]$From) { @(Get-XpxLogLines | Select-Object -Skip $From) }
 # Tray riavviata in modalità prova; $Prepare gira a tray ferma. Restituisce da dove comincia il suo registro.
 function Restart-DevTray([scriptblock]$Prepare = {}) {
     Stop-Tray

@@ -4,7 +4,6 @@
 #include "ModLog.h"
 
 #include <dwmapi.h>
-#include <unordered_set>
 
 namespace xpx::mod::glass
 {
@@ -21,17 +20,16 @@ namespace xpx::mod::glass
 
         std::mutex g_lock;
         std::unordered_map<HWND, WindowGlass> g_windows;
-        std::unordered_set<HMODULE> g_hookedModules;
         std::atomic<bool> g_hooked{ false };
-        // Voci delle importazioni sostituite, col valore di prima (anche il thunk del caricamento ritardato), per rimetterle
-        // allo scaricamento; chiamate in corso nell'aggancio.
-        struct HookedSlot
-        {
-            void** slot = nullptr;
-            void* original = nullptr;
-        };
-        std::vector<HookedSlot> g_slots;
-        std::atomic<int> g_inFlight{ 0 };
+        std::atomic<int> g_inFlight{ 0 }; // chiamate in corso nell'aggancio
+
+        // ExplorerFrame.dll agganciata: la voce delle sue importazioni, col valore di prima (anche il thunk del caricamento
+        // ritardato) per rimetterlo allo scaricamento, e un riferimento nostro al modulo. Senza, se Esplora file lo scaricasse, la
+        // voce sparirebbe con lui e la mod non potrebbe più togliersi (fino alla 1.7.0 succedeva con ieframe.dll, che va e viene).
+        HMODULE g_frame = nullptr;
+        void** g_slot = nullptr;
+        void* g_original = nullptr;
+        bool g_notImported = false; // niente da agganciare: non si riprova
 
         // La funzione vera (attraverso le importazioni di questa DLL): mai il thunk del caricamento ritardato del modulo
         // agganciato, che risolverebbe la funzione riscrivendo la voce e togliendo l'aggancio.
@@ -173,32 +171,14 @@ namespace xpx::mod::glass
             return nullptr;
         }
 
-        bool HookModule(const wchar_t* name)
+        // Nella voce c'è di nuovo una funzione di Windows (il caricamento ritardato l'ha risolta un'altra volta)? Allora da lì nessuno
+        // chiama più l'aggancio. Un indirizzo di un altro modulo è invece un aggancio messo sopra il nostro, che ci chiama ancora.
+        bool IsWindowsOwn(void* function)
         {
-            const HMODULE module = GetModuleHandleW(name);
-            if (!module || g_hookedModules.contains(module))
-            {
-                return false;
-            }
-            void** slot = FindImport(module, "dwmapi.dll", "DwmExtendFrameIntoClientArea");
-            if (!slot)
-            {
-                g_hookedModules.insert(module); // niente da agganciare: non si riprova
-                XPX_MLOG(L"Zona vetro: %s non importa DwmExtendFrameIntoClientArea.", name);
-                return false;
-            }
-            DWORD protect = 0;
-            if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &protect))
-            {
-                XPX_MLOG(L"Zona vetro: importazioni di %s non modificabili (%lu).", name, GetLastError());
-                return false;
-            }
-            void* const original = InterlockedExchangePointer(slot, reinterpret_cast<void*>(&ExtendFrameHook));
-            VirtualProtect(slot, sizeof(void*), protect, &protect);
-            g_slots.push_back(HookedSlot{ slot, original });
-            g_hookedModules.insert(module);
-            XPX_MLOG(L"Zona vetro: aggancio di DwmExtendFrameIntoClientArea installato in %s.", name);
-            return true;
+            HMODULE owner = nullptr;
+            return GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                      static_cast<LPCWSTR>(function), &owner) &&
+                   (owner == g_frame || owner == GetModuleHandleW(L"dwmapi.dll"));
         }
     }
 
@@ -211,36 +191,33 @@ namespace xpx::mod::glass
     bool Uninstall()
     {
         std::scoped_lock lock(InstallLock());
-        bool ok = true;
-        std::vector<HookedSlot> kept;
-        for (HookedSlot const& hooked : g_slots)
+        if (g_slot)
         {
+            void* const hook = reinterpret_cast<void*>(&ExtendFrameHook);
             DWORD protect = 0;
-            if (!VirtualProtect(hooked.slot, sizeof(void*), PAGE_READWRITE, &protect))
+            if (!VirtualProtect(g_slot, sizeof(void*), PAGE_READWRITE, &protect))
             {
-                ok = false;
-                kept.push_back(hooked);
-                continue;
+                XPX_MLOG(L"Zona vetro: voce delle importazioni non ripristinabile (%lu): la mod non si scarica.", GetLastError());
+                return false;
             }
-            const bool ours = InterlockedCompareExchangePointer(hooked.slot, hooked.original, reinterpret_cast<void*>(&ExtendFrameHook)) ==
-                              reinterpret_cast<void*>(&ExtendFrameHook);
-            VirtualProtect(hooked.slot, sizeof(void*), protect, &protect);
-            if (!ours)
+            void* const found = InterlockedCompareExchangePointer(g_slot, g_original, hook);
+            VirtualProtect(g_slot, sizeof(void*), protect, &protect);
+            if (found != hook && !IsWindowsOwn(found))
             {
-                ok = false; // un altro aggancio sopra il nostro: la DLL non si scarica
-                kept.push_back(hooked);
+                XPX_MLOG(L"Zona vetro: la voce delle importazioni non è più la nostra (un altro aggancio sopra): la mod non si scarica.");
+                return false;
             }
+            g_slot = nullptr;
+            g_original = nullptr;
+            FreeLibrary(std::exchange(g_frame, nullptr));
         }
-        g_slots = std::move(kept);
-        if (ok)
+        g_hooked = false;
         {
-            g_hookedModules.clear();
-            g_hooked = false;
             std::scoped_lock windows(g_lock);
             g_windows.clear();
         }
-        XPX_MLOG(L"Zona vetro: importazioni originali rimesse (%s).", ok ? L"tutte" : L"NON tutte: la mod non si scarica");
-        return ok;
+        XPX_MLOG(L"Zona vetro: importazione originale rimessa.");
+        return true;
     }
 
     int InFlight()
@@ -251,14 +228,33 @@ namespace xpx::mod::glass
     bool Install()
     {
         std::scoped_lock lock(InstallLock());
-        for (const wchar_t* name : { L"ExplorerFrame.dll", L"ieframe.dll" })
+        if (g_slot || g_notImported)
         {
-            if (HookModule(name))
-            {
-                g_hooked = true;
-            }
+            return g_hooked; // (agganciata: anche se intanto un altro si è messo sopra, riscrivere la voce farebbe un giro senza fine)
         }
-        return g_hooked;
+        HMODULE module = nullptr;
+        if (!GetModuleHandleExW(0, L"ExplorerFrame.dll", &module)) // (con il riferimento)
+        {
+            return false; // non ancora caricata: si riprova con la prima finestra
+        }
+        void** const slot = FindImport(module, "dwmapi.dll", "DwmExtendFrameIntoClientArea");
+        DWORD protect = 0;
+        if (!slot || !VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &protect))
+        {
+            XPX_MLOG(slot ? L"Zona vetro: importazioni di ExplorerFrame.dll non modificabili (%lu)."
+                          : L"Zona vetro: ExplorerFrame.dll non importa DwmExtendFrameIntoClientArea.",
+                     GetLastError());
+            g_notImported = !slot;
+            FreeLibrary(module);
+            return false;
+        }
+        g_original = InterlockedExchangePointer(slot, reinterpret_cast<void*>(&ExtendFrameHook));
+        VirtualProtect(slot, sizeof(void*), protect, &protect);
+        g_frame = module;
+        g_slot = slot;
+        g_hooked = true;
+        XPX_MLOG(L"Zona vetro: aggancio di DwmExtendFrameIntoClientArea installato in ExplorerFrame.dll.");
+        return true;
     }
 
     bool Hooked()

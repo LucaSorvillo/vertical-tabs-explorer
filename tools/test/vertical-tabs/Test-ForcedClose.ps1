@@ -16,6 +16,7 @@ $userWindows = Get-UserWindowCount
 $T = $XpxTestRoot
 $ok = 0
 try {
+    Use-BuildTray
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
     'A', 'B', 'C' | ForEach-Object { New-Item -ItemType Directory -Force (Join-Path $T $_) | Out-Null }
     Stop-Tray
@@ -25,7 +26,7 @@ try {
     Set-XpxOption 'VerticalTabs' 'SkipShellProcess' '1'
     Set-XpxOption 'Debug' 'VerboseLog' '1'
     Start-Tray
-    Wait-Until { (Get-XpxLog 3) -match 'Modalità prova' } 6000 | Out-Null
+    Wait-Until { Test-DevTray } 6000 | Out-Null
     for ($round = 1; $round -le $Rounds; $round++) {
         Start-Process explorer.exe -ArgumentList "/separate,`"$(Join-Path $T 'A')`""
         Wait-Until { @(Get-TestWindows).Count -ge 1 } 8000 | Out-Null
@@ -36,11 +37,11 @@ try {
         Add-TestTab $w (Join-Path $T 'C')
         Wait-Until { (Format-DevSession) -eq '[A,B,*C]' } 8000 | Out-Null
         Start-Sleep -Milliseconds 1500
-        $before = (Get-Content (Join-Path $XpxData 'logs\vtabsexplorer.log') -Encoding UTF8).Count
+        $before = Get-XpxLogCount
         Stop-Process -Id $sepPid -Force
         Wait-Until { (Get-XpxLog 6) -match 'Esplora file chiuso' } 8000 | Out-Null
         Start-Sleep -Milliseconds 500
-        $lines = Get-Content (Join-Path $XpxData 'logs\vtabsexplorer.log') -Encoding UTF8 | Select-Object -Skip $before
+        $lines = Get-XpxLogSince $before
         $closed = $lines | Where-Object { $_ -match 'Esplora file chiuso' } | Select-Object -Last 1
         $session = Format-DevSession
         $good = $session -eq '[A,B,*C]'
@@ -55,6 +56,6 @@ finally {
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $XpxDevFilter -ErrorAction SilentlyContinue
     [IO.File]::WriteAllBytes($settingsFile, $settingsBefore)
-    Stop-Tray; Start-Tray
+    Stop-Tray; Start-UserTray
     "processi explorer: " + ((Get-Process explorer | ForEach-Object { "$($_.Id)" }) -join ', ') + " (barra: $shellPid); finestre dell'utente invariate: " + ((Get-UserWindowCount) -eq $userWindows) + ", schede dell'utente: $(Get-UserTabCount)"
 }

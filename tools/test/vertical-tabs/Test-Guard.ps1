@@ -45,9 +45,9 @@ if (Test-Path $XpxDevFilter) { throw 'dev-filter.txt già presente: prima chiude
 $settingsBefore = [IO.File]::ReadAllBytes($settingsFile)
 $userWindows = Get-UserWindowCount
 $T = $XpxTestRoot
-$logFile = Join-Path $XpxData 'logs\vtabsexplorer.log'
 $sepPid = 0
 try {
+    Use-BuildTray
     Enter-VtIsolation # le finestre dell'utente restano come sono per tutta la prova
     # Il processo principale ha la mod solo se l'utente ha già attivato le schede verticali: la prova non deve cambiarlo.
     $shellHadMod = Test-ModIn $shellPid
@@ -62,9 +62,9 @@ try {
     Set-XpxOption 'VerticalTabs' 'Suspended' '0'
     Set-XpxOption 'VerticalTabs' 'Enabled' '1'
     Set-XpxOption 'NavBar' 'Enabled' '0' # la barra delle cartelle ha la sua prova (Test-NavBar): qui senza
-    $logBefore = (Get-Content $logFile -Encoding UTF8).Count
+    $logBefore = Get-XpxLogCount
     Start-Tray
-    Wait-Until { (Get-XpxLog 3) -match 'Modalità prova' } 6000 | Out-Null
+    Wait-Until { Test-DevTray } 6000 | Out-Null
 
     Start-Process explorer.exe -ArgumentList "/separate,`"$(Join-Path $T 'A')`""
     Wait-Until { @(Get-TestWindows).Count -ge 1 } 8000 | Out-Null
@@ -86,7 +86,7 @@ try {
     [void][VtKit3]::CloseHandle($h)
     Check 'crash rilevato: schede verticali sospese' (Wait-Until { (Get-Ini 'VerticalTabs' 'Suspended') -eq '1' -and (Get-Ini 'VerticalTabs' 'Enabled') -eq '0' } 5000) "Enabled=$(Get-Ini 'VerticalTabs' 'Enabled') Suspended=$(Get-Ini 'VerticalTabs' 'Suspended')"
     $sepPid = 0
-    $log = Get-Content $logFile -Encoding UTF8 | Select-Object -Skip $logBefore
+    $log = Get-XpxLogSince $logBefore
     Check '  nel log: chiusura anomala e sospensione' ([bool]($log -match 'chiusura anomala') -and [bool]($log -match 'sospese per sicurezza'))
     Check '  in modalità prova nessun fumetto' ([bool]($log -match 'avviso all''utente non mostrato'))
 
@@ -117,7 +117,7 @@ try {
     Check 'chiusura forzata da uno strumento: non conta come crash' ((Get-Ini 'VerticalTabs' 'Suspended') -eq '0' -and (Get-Ini 'VerticalTabs' 'Enabled') -eq '1')
     Check 'alla fine il processo principale è ancora com''era' ((Test-ModIn $shellPid) -eq $shellHadMod)
     "--- log della tray:"
-    Get-Content $logFile -Encoding UTF8 | Select-Object -Skip $logBefore | Where-Object { $_ -match 'Schede verticali|schede verticali|mod ' } | ForEach-Object { '  ' + ($_ -replace '^2026-\d\d-\d\d ', '') }
+    Get-XpxLogSince $logBefore | Where-Object { $_ -match 'Schede verticali|schede verticali|mod ' } | ForEach-Object { '  ' + ($_ -replace '^2026-\d\d-\d\d ', '') }
     "--- processo della barra intatto: " + [bool](Get-Process -Id $shellPid -ErrorAction SilentlyContinue) + "; errori: $script:fails"
 }
 finally {
@@ -131,6 +131,6 @@ finally {
     Remove-Item -LiteralPath $XpxDevFilter -ErrorAction SilentlyContinue
     [IO.File]::WriteAllBytes($settingsFile, $settingsBefore)
     Exit-VtIsolation
-    Stop-Tray; Start-Tray
+    Stop-Tray; Start-UserTray
     "processi explorer: " + ((Get-Process explorer | ForEach-Object { "$($_.Id)" }) -join ', ') + " (barra: $shellPid); finestre dell'utente invariate: " + ((Get-UserWindowCount) -eq $userWindows) + "; mod nel principale: " + (Test-ModIn $shellPid)
 }

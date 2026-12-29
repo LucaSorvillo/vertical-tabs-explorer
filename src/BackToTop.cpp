@@ -36,6 +36,7 @@ namespace xpx
         constexpr UINT kPendingMs = 40;
         constexpr UINT kRefreshEveryTicks = 2; // da visibile si rilegge la posizione ogni 400 ms (cambi di cartella)
         constexpr DWORD kEventContentScrolled = 0x8015; // EVENT_OBJECT_CONTENTSCROLLED
+        constexpr DWORD kAnswerMs = 2000; // attesa massima di una risposta di Esplora file (UI Automation)
         constexpr UINT WM_APP_REFRESH = WM_APP + 1;
         constexpr wchar_t kGlyphUp[] = L"\xE74A"; // freccia in su (Segoe Fluent Icons)
 
@@ -159,7 +160,15 @@ namespace xpx
 
         Gdiplus::GdiplusStartupInput gdiplus;
         Gdiplus::GdiplusStartup(&m_gdiplusToken, &gdiplus, nullptr);
-        CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&m_automation));
+        // Di suo UI Automation aspetta fino a 20 s ogni risposta: con Esplora file bloccato, o appena andato in crash, la tray ci
+        // metterebbe un minuto a chiudersi (e un aggiornamento non partirebbe).
+        ComPtr<IUIAutomation2> automation;
+        if (SUCCEEDED(CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&automation))))
+        {
+            automation->put_ConnectionTimeout(kAnswerMs);
+            automation->put_TransactionTimeout(kAnswerMs);
+            automation.As(&m_automation);
+        }
 
         const HINSTANCE instance = GetModuleHandleW(nullptr);
         WNDCLASSEXW windowClass{ sizeof(windowClass) };
@@ -377,10 +386,14 @@ namespace xpx
                 }
             }
         }
-        if (view == m_view && (m_scroll || !view))
+        // Una vista che non dice ancora come scorre (sta caricando la cartella) si richiede a ogni controllo per un secondo, poi
+        // sempre più di rado: se l'accessibilità di Windows non risponde, chiedere di continuo consuma la memoria di Esplora file.
+        if (view == m_view && (m_scroll || !view || GetTickCount64() < m_scrollRetryAt))
         {
             return;
         }
+        m_scrollMisses = view == m_view ? m_scrollMisses + 1 : 0;
+        m_scrollRetryAt = m_scrollMisses < 5 ? 0 : GetTickCount64() + std::min(1'000ULL << std::min(m_scrollMisses - 5, 4), 10'000ULL);
         m_view = view;
         m_scroll.Reset();
         m_vbarWidth = 0;

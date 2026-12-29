@@ -181,6 +181,10 @@ namespace xpx
         {
             return;
         }
+        if (const DWORD late = event == EVENT_OBJECT_SHOW ? m_lateMs.load() : 0)
+        {
+            Sleep(late); // (solo per la prova, vedi DevMerge)
+        }
         if (IsVerbose())
         {
             const HWND foreground = GetForegroundWindow();
@@ -198,12 +202,8 @@ namespace xpx
             {
                 XPX_VLOG(L"Velo: finestra di Esplora file velata appena creata.");
             }
-            else if (WantsMerge(hwnd) && Cover(hwnd, false))
+            else if (WantsMerge(hwnd) && Cover(hwnd, false, true))
             {
-                {
-                    std::scoped_lock lock(m_lock);
-                    m_candidates[hwnd] = when;
-                }
                 XPX_VLOG(L"Velo: finestra di Esplora file aperta da un altro programma, velata appena creata (andrà in una scheda).");
             }
             return;
@@ -247,13 +247,9 @@ namespace xpx
             XPX_VLOG(L"Velo: finestra di Esplora file velata alla comparsa (era già pronta).");
             notify = true;
         }
-        else if (!notify && WantsMerge(hwnd) && Cover(hwnd, true))
+        else if (!notify && WantsMerge(hwnd) && Cover(hwnd, true, true))
         {
             // Esplora file teneva pronta una finestra nascosta e ha mostrato quella.
-            {
-                std::scoped_lock lock(m_lock);
-                m_candidates[hwnd] = when;
-            }
             XPX_VLOG(L"Velo: finestra di Esplora file aperta da un altro programma, velata alla comparsa (andrà in una scheda).");
             notify = true;
         }
@@ -289,7 +285,7 @@ namespace xpx
         {
             std::scoped_lock lock(m_lock);
             std::erase_if(m_entries, [](auto const& entry) { return !IsWindow(entry.first); });
-            std::erase_if(m_candidates, [](auto const& entry) { return !IsWindow(entry.first); });
+            std::erase_if(m_candidates, [](HWND window) { return !IsWindow(window); });
             std::erase_if(m_activated, [](auto const& entry) { return !IsWindow(entry.first); });
             std::erase_if(m_destroyed, [now](auto const& entry) { return now - entry.second > kDestroyedMemoryMs; });
             for (auto const& [window, entry] : m_entries)
@@ -329,17 +325,18 @@ namespace xpx
         m_restoring = restoring;
     }
 
-    void Veil::SetMergeArmed(bool armed, bool forceExternal)
+    void Veil::SetMergeArmed(bool armed, bool forceExternal, DWORD lateMs)
     {
         m_mergeArmed = armed;
         m_forceExternal = forceExternal;
+        m_lateMs = lateMs;
     }
 
     std::vector<HWND> Veil::MergeCandidates() const
     {
         std::vector<HWND> result;
         std::scoped_lock lock(m_lock);
-        for (auto const& [window, since] : m_candidates)
+        for (HWND window : m_candidates)
         {
             const auto entry = m_entries.find(window);
             if (entry != m_entries.end() && entry->second.shown)
@@ -445,7 +442,7 @@ namespace xpx
         return marker.empty() || GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES;
     }
 
-    bool Veil::Cover(HWND window, bool shown)
+    bool Veil::Cover(HWND window, bool shown, bool merge)
     {
         // Già trasparente per conto suo: non si tocca (non si saprebbe come rimetterla).
         const LONG_PTR style = GetWindowLongPtrW(window, GWL_EXSTYLE);
@@ -459,6 +456,10 @@ namespace xpx
         const ULONGLONG now = GetTickCount64();
         std::scoped_lock lock(m_lock);
         m_entries[window] = Entry{ now, shown, shown ? now : 0 };
+        if (merge)
+        {
+            m_candidates.insert(window);
+        }
         return true;
     }
 

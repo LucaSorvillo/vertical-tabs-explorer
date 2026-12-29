@@ -44,37 +44,88 @@ namespace xpx
             }
             return path;
         }
+
+        // Percorso della mod caricata nel processo; vuoto se non c'è (o se l'elenco dei moduli non si può leggere).
+        std::wstring LoadedModPath(DWORD pid)
+        {
+            UniqueHandle snapshot;
+            // TH32CS_SNAPMODULE può fallire con ERROR_BAD_LENGTH mentre il processo carica moduli: si riprova.
+            for (int attempt = 0; attempt < 5 && !snapshot; ++attempt)
+            {
+                snapshot.value = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
+                if (snapshot.value == INVALID_HANDLE_VALUE)
+                {
+                    snapshot.value = nullptr;
+                    if (GetLastError() != ERROR_BAD_LENGTH)
+                    {
+                        break;
+                    }
+                }
+            }
+            if (!snapshot)
+            {
+                return {};
+            }
+            MODULEENTRY32W module{ sizeof(module) };
+            for (BOOL ok = Module32FirstW(snapshot.value, &module); ok; ok = Module32NextW(snapshot.value, &module))
+            {
+                if (EqualsIgnoreCase(module.szModule, kModDllName))
+                {
+                    return module.szExePath;
+                }
+            }
+            return {};
+        }
     }
 
     bool IsModLoaded(DWORD pid)
     {
-        UniqueHandle snapshot;
-        // TH32CS_SNAPMODULE può fallire con ERROR_BAD_LENGTH mentre il processo carica moduli: si riprova.
-        for (int attempt = 0; attempt < 5 && !snapshot; ++attempt)
+        return !LoadedModPath(pid).empty();
+    }
+
+    std::vector<std::wstring> LoadedMods()
+    {
+        std::vector<std::wstring> paths;
+        DWORD session = 0;
+        ProcessIdToSessionId(GetCurrentProcessId(), &session);
+        const UniqueHandle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
+        PROCESSENTRY32W process{ sizeof(process) };
+        for (BOOL ok = snapshot && Process32FirstW(snapshot.value, &process); ok; ok = Process32NextW(snapshot.value, &process))
         {
-            snapshot.value = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
-            if (snapshot.value == INVALID_HANDLE_VALUE)
+            DWORD owner = 0;
+            if (!EqualsIgnoreCase(process.szExeFile, L"explorer.exe") || !ProcessIdToSessionId(process.th32ProcessID, &owner) || owner != session)
             {
-                snapshot.value = nullptr;
-                if (GetLastError() != ERROR_BAD_LENGTH)
-                {
-                    break;
-                }
+                continue;
+            }
+            if (std::wstring path = LoadedModPath(process.th32ProcessID); !path.empty())
+            {
+                paths.push_back(std::move(path));
             }
         }
-        if (!snapshot)
+        return paths;
+    }
+
+    namespace
+    {
+        // Copia un file tutto o niente: chi trova target lo trova intero, anche se il PC si spegne a metà copia.
+        bool CopyWhole(std::wstring const& source, std::wstring const& target)
         {
-            return false;
-        }
-        MODULEENTRY32W module{ sizeof(module) };
-        for (BOOL ok = Module32FirstW(snapshot.value, &module); ok; ok = Module32NextW(snapshot.value, &module))
-        {
-            if (EqualsIgnoreCase(module.szModule, kModDllName))
+            const std::wstring part = target + L"." + std::to_wstring(GetCurrentProcessId());
+            if (!CopyFileW(source.c_str(), part.c_str(), FALSE))
             {
-                return true;
+                return false;
             }
+            if (const UniqueHandle file(CreateFileW(part.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)); file)
+            {
+                FlushFileBuffers(file.value); // i dati sul disco prima del nome definitivo
+            }
+            if (!MoveFileExW(part.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH))
+            {
+                DeleteFileW(part.c_str());
+                return false;
+            }
+            return true;
         }
-        return false;
     }
 
     std::wstring PrepareModDll(std::wstring const& sourceDll)
@@ -92,7 +143,9 @@ namespace xpx
         const std::wstring targetDir = runtimeRoot + L"\\" + stamp;
         CreateDirectoryW(targetDir.c_str(), nullptr);
         const std::wstring target = targetDir + L"\\" + kModDllName;
-        if (GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES && !CopyFileW(sourceDll.c_str(), target.c_str(), TRUE))
+        // (copiata da un'altra istanza nello stesso momento, e magari già caricata: va bene la sua)
+        if (GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES && !CopyWhole(sourceDll, target) &&
+            GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES)
         {
             return {};
         }

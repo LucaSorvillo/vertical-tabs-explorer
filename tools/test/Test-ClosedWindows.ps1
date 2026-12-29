@@ -166,6 +166,7 @@ $userPlacement = Get-UserPlacement
 if (-not $userPlacement) { $userPlacement = New-Placement 1 200 150 1200 800 }
 
 try {
+    Use-BuildTray
     Close-TestWindows
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
     $folders | ForEach-Object { New-Item -ItemType Directory -Force (Join-Path $T $_) | Out-Null }
@@ -418,7 +419,7 @@ finally {
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
     # (la pila dell'utente si confronta prima di riavviare la tray in modalità normale, che può aggiornarla)
     $untouched = $userClosedBefore -eq $(if (Test-Path $userClosed) { (Get-FileHash $userClosed).Hash })
-    Start-Tray
+    Start-UserTray
     Check 'Finestre e file dell''utente non toccati' ((Get-UserWindowCount) -eq $userWindows -and (Get-UserTabCount) -eq $userTabs -and $untouched) ("finestre {0}, schede {1}, closed.txt {2}" -f (Get-UserWindowCount), (Get-UserTabCount), $(if ($untouched) { 'uguale' } else { 'cambiato' }))
 }
 

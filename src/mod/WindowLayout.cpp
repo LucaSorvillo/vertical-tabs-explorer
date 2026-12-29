@@ -30,6 +30,11 @@ namespace xpx::mod
             return interop::RectInClientOf(child, GetParent(child));
         }
 
+        // Finestra che si sta chiudendo su questo thread (dentro WM_CLOSE). Esplora file distrugge le schede una per una, e intanto se la
+        // finestra diventa attiva (se ne è appena chiusa un'altra, che stava davanti) scorre l'elenco e ne usa una che non c'è più: cade
+        // tutto explorer.exe, anche senza la mod. Finché la finestra chiude, WM_ACTIVATE non gli arriva.
+        thread_local HWND t_closing = nullptr;
+
         // Agganci degli eventi (WatchNavPane): la callback ritrova qui il suo layout. Ognuno si mette e si toglie
         // sul thread della sua finestra; eventi ancora in coda dopo averlo tolto non trovano più la voce.
         std::mutex g_navHooksLock;
@@ -1491,6 +1496,19 @@ namespace xpx::mod
                         self->Track(child, *role);
                     }
                 }
+            }
+            break;
+        case WM_CLOSE:
+        {
+            const HWND previous = std::exchange(t_closing, hwnd);
+            const LRESULT result = DefSubclassProc(hwnd, message, wParam, lParam);
+            t_closing = previous;
+            return result; // (con la finestra se n'è andato anche self)
+        }
+        case WM_ACTIVATE:
+            if (t_closing == hwnd)
+            {
+                return 0; // (vedi t_closing)
             }
             break;
         case WM_SIZE:

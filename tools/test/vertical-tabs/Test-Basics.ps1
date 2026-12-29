@@ -123,6 +123,7 @@ $T = $XpxTestRoot
 $modLog = Join-Path $XpxData 'logs\mod.log'
 $sepPid = 0
 try {
+    Use-BuildTray
     Enter-VtIsolation # le finestre dell'utente restano come sono per tutta la prova
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
     'A', 'B', 'C' | ForEach-Object { New-Item -ItemType Directory -Force (Join-Path $T $_) | Out-Null }
@@ -134,7 +135,7 @@ try {
     Set-XpxOption 'VerticalTabs' 'Enabled' '1'
     Set-XpxOption 'NavBar' 'Enabled' '0' # la barra delle cartelle ha la sua prova (Test-NavBar): qui senza
     Start-Tray
-    Wait-Until { (Get-XpxLog 3) -match 'Modalità prova' } 6000 | Out-Null
+    Wait-Until { Test-DevTray } 6000 | Out-Null
 
     Start-Process explorer.exe -ArgumentList "/separate,`"$(Join-Path $T 'A')`""
     Wait-Until { @(Get-TestWindows).Count -ge 1 } 8000 | Out-Null
@@ -143,6 +144,7 @@ try {
     [void][VtKit]::GetWindowThreadProcessId([IntPtr]$w, [ref]$sepPid)
     if ($sepPid -eq $shellPid -or $sepPid -eq 0) { throw "la finestra di prova non è in un processo separato ($sepPid): mi fermo" }
     "finestra di prova {0:x} nel processo separato $sepPid" -f $w
+    Move-TestWindow $w 80 60 1100 700 # (Esplora file la apre ingrandita se l'ultima chiusa lo era)
     Add-TestTab $w (Join-Path $T 'B')
     Add-TestTab $w (Join-Path $T 'C')
     Start-Sleep -Milliseconds 800
@@ -180,8 +182,8 @@ try {
     $headerRoot = $XAE::FromHandle([IntPtr](Get-HeaderIsland $w))
     $panelRoot = $XAE::FromHandle([IntPtr]$panel)
     $buttonOf = { param($Root, [string]$Pattern) @($Root.FindAll($XTS::Descendants, (New-Object Windows.Automation.PropertyCondition($XAE::ControlTypeProperty, [Windows.Automation.ControlType]::Button))) | Where-Object { $_.Current.Name -like $Pattern }) | Select-Object -First 1 }
-    $back = & $buttonOf $headerRoot 'Indietro*'
-    $toggleButton = & $buttonOf $panelRoot 'Comprimi schede'
+    $back = & $buttonOf $headerRoot (Ui 'Back*' 'Indietro*')
+    $toggleButton = & $buttonOf $panelRoot (Ui 'Collapse tabs' 'Comprimi schede')
     $origin = New-Object VtKit+POINT; [void][VtKit]::ScreenToClient([IntPtr]$w, [ref]$origin) # origine del client rispetto allo schermo (negata)
     $backY = if ($back) { $back.Current.BoundingRectangle.Y + $back.Current.BoundingRectangle.Height / 2 + $origin.Y } else { -1 }
     $toggleY = if ($toggleButton) { $toggleButton.Current.BoundingRectangle.Y + $toggleButton.Current.BoundingRectangle.Height / 2 + $origin.Y } else { -1 }
@@ -201,7 +203,7 @@ try {
     $belowBand = Get-ChildAt $w $bandX $belowY
     Check '  sotto la fascia, il pannello' ($belowBand -eq $panel) ("a {0},{1}: {2} ({3:x}), pannello {4:x} [{5}]" -f $bandX, $belowY, (Get-ClassName $belowBand), $belowBand, $panel, (Format-Rects $w))
     $panelRoot = $XAE::FromHandle([IntPtr]$panel)
-    $buttonHits = foreach ($name in @('Comprimi schede')) {
+    $buttonHits = foreach ($name in @(Ui 'Collapse tabs' 'Comprimi schede')) {
         $b = $panelRoot.FindFirst($XTS::Descendants, (New-Object Windows.Automation.AndCondition(
                     (New-Object Windows.Automation.PropertyCondition($XAE::NameProperty, $name)),
                     (New-Object Windows.Automation.PropertyCondition($XAE::ControlTypeProperty, [Windows.Automation.ControlType]::Button)))))
@@ -209,7 +211,7 @@ try {
     }
     Check '  il suo pulsante (comprimi), nella fascia, resta del pannello' (@($buttonHits | Where-Object { $_ -match '=pannello@' }).Count -eq 1) ($buttonHits -join ', ')
     # La ricerca nelle schede è stata tolta (2026-11-05): nel pannello non c'è più né la lente né la casella
-    $panelSearch = $panelRoot.FindFirst($XTS::Descendants, (New-Object Windows.Automation.PropertyCondition($XAE::NameProperty, 'Cerca nelle schede')))
+    $panelSearch = $panelRoot.FindFirst($XTS::Descendants, (New-Object Windows.Automation.PropertyCondition($XAE::NameProperty, (Ui 'Search tabs' 'Cerca nelle schede'))))
     Check '  niente ricerca nel pannello' (-not $panelSearch)
     # Pulsanti della finestra: i nostri (CaptionButtons), alti quanto la barra degli indirizzi come in Chrome, al posto di
     # quelli di DWM (più bassi); 3 da 46 DIP dal bordo destro, dalla cima al fondo della zona di trascinamento
@@ -249,7 +251,7 @@ try {
     # La barra degli indirizzi non va sotto i pulsanti della finestra: la casella di ricerca finisce prima della zona di
     # trascinamento e riceve il mouse; il bordo superiore sopra l'intestazione resta alla finestra (ridimensiona)
     $searchBox = @($headerRoot.FindAll($XTS::Descendants, (New-Object Windows.Automation.PropertyCondition($XAE::ControlTypeProperty, [Windows.Automation.ControlType]::Edit))) |
-            Where-Object { $_.Current.Name -like '*Cerca*' }) | Select-Object -First 1 # il nome comincia con un carattere invisibile
+            Where-Object { $_.Current.Name -like (Ui '*Search*' '*Cerca*') }) | Select-Object -First 1 # il nome comincia con un carattere invisibile
     if ($searchBox) {
         $sb = $searchBox.Current.BoundingRectangle
         $sbRight = $sb.X + $sb.Width + $origin.X
@@ -270,7 +272,7 @@ try {
     Start-Sleep -Milliseconds 300
     Check '  e il contenuto resta a destra' ((Get-ChildRect $w (Get-Children $w 'ShellTabWindowClass' | Select-Object -First 1)).X -eq $pr.W) (Format-Rects $w)
 
-    Invoke-PanelButton $w 'Nuova scheda'
+    Invoke-PanelButton $w (Ui 'New tab' 'Nuova scheda')
     Check '"+" apre una scheda' (Wait-Until { @(Get-NativeNames $w).Count -eq 4 } 5000) "native: $((Get-NativeNames $w) -join ',')"
     Check '  e compare nel pannello' (Wait-Until { @(Get-PanelNames $w).Count -eq 4 } 3000) "pannello: $((Get-PanelNames $w) -join ',')"
     Start-Sleep -Milliseconds 500
@@ -281,11 +283,22 @@ try {
 
     $newName = Get-PanelActive $w
     $row = Get-PanelRows $w | Where-Object { $_.Current.Name -eq $newName } | Select-Object -First 1
-    Invoke-PanelButton $w 'Chiudi scheda' $row
+    Invoke-PanelButton $w (Ui 'Close tab' 'Chiudi scheda') $row
     Check 'X della riga chiude la scheda' (Wait-Until { @(Get-NativeNames $w).Count -eq 3 } 5000) "native: $((Get-NativeNames $w) -join ',')"
     Check '  e la riga sparisce' (Wait-Until { @(Get-PanelNames $w).Count -eq 3 } 3000) "pannello: $((Get-PanelNames $w) -join ',')"
 
+    # Ingrandita: la cima della finestra sta fuori dallo schermo, e i pulsanti cominciano da dove si vede
     $pl = Get-Placement $w
+    Set-WindowShow $w 3
+    $bigOk = Wait-Until {
+        $o = New-Object VtKit+POINT; [void][VtKit]::ScreenToClient([IntPtr]$w, [ref]$o)
+        $s = Get-ChildRect $w (Get-Children $w 'TITLE_BAR_SCAFFOLDING_WINDOW_CLASS' | Select-Object -First 1)
+        $t = Get-ChildRect $w (Get-Children $w 'ShellTabWindowClass' | Select-Object -First 1)
+        $b = if (Get-OurButtons $w) { Get-ChildRect $w (Get-OurButtons $w) } else { $null }
+        $script:big = if ($b) { "pulsanti [$($b.X),$($b.Y) $($b.W)x$($b.H)], cima dello schermo a y=$($o.Y), zona di trascinamento fino a y=$($s.Y + $s.H), bordo destro $($t.X + $t.W)" } else { 'pulsanti assenti' }
+        $b -and $o.Y -gt 0 -and $b.Y -eq $o.Y -and $b.Y + $b.H -eq $s.Y + $s.H -and $b.X + $b.W -eq $t.X + $t.W
+    } 3000
+    Check 'ingrandita: i pulsanti della finestra dalla cima dello schermo, alti quanto la barra degli indirizzi' $bigOk $script:big
     Move-TestWindow $w $pl.rcNormal.Left $pl.rcNormal.Top ($pl.rcNormal.Right - $pl.rcNormal.Left - 60) ($pl.rcNormal.Bottom - $pl.rcNormal.Top - 40)
     Start-Sleep -Milliseconds 700
     $pr2 = Get-ChildRect $w (Get-PanelIsland $w)
@@ -336,6 +349,6 @@ finally {
     Remove-Item -LiteralPath $XpxDevFilter -ErrorAction SilentlyContinue
     [IO.File]::WriteAllBytes($settingsFile, $settingsBefore)
     Exit-VtIsolation
-    Stop-Tray; Start-Tray
+    Stop-Tray; Start-UserTray
     "processi explorer: " + ((Get-Process explorer | ForEach-Object { "$($_.Id)" }) -join ', ') + " (barra: $shellPid); finestre dell'utente invariate: " + ((Get-UserWindowCount) -eq $userWindows)
 }

@@ -16,7 +16,6 @@ if (-not ('MouseKit' -as [type])) {
 [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.IntPtr extra);
 [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
 [DllImport("user32.dll")] public static extern uint GetDpiForWindow(System.IntPtr h);
-[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
 [DllImport("user32.dll")] public static extern System.IntPtr WindowFromPoint(POINT p);
 [DllImport("user32.dll")] public static extern System.IntPtr SendMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
 [DllImport("user32.dll")] public static extern int GetMenuItemCount(System.IntPtr m);
@@ -40,7 +39,7 @@ function Get-Cursor { $p = New-Object MouseKit+POINT; [void][MouseKit]::GetCurso
 function Move-To([int]$X, [int]$Y, [int]$Tolerance = 6) {
     if ($script:LastCursor) {
         $c = Get-Cursor
-        if ([math]::Abs($c.X - $script:LastCursor.X) -gt $Tolerance -or [math]::Abs($c.Y - $script:LastCursor.Y) -gt $Tolerance) {
+        if (-not (Test-OwnCursor $c $Tolerance)) {
             [MouseKit]::mouse_event(0x04, 0, 0, 0, [IntPtr]::Zero); [MouseKit]::mouse_event(0x10, 0, 0, 0, [IntPtr]::Zero); [MouseKit]::mouse_event(0x40, 0, 0, 0, [IntPtr]::Zero)
             throw ("Mouse mosso dall'esterno (atteso {0},{1}, trovato {2},{3}): prova interrotta." -f $script:LastCursor.X, $script:LastCursor.Y, $c.X, $c.Y)
         }
@@ -52,6 +51,7 @@ function Move-To([int]$X, [int]$Y, [int]$Tolerance = 6) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     do { Start-Sleep -Milliseconds 2; $c = Get-Cursor } while (($c.X -ne $X -or $c.Y -ne $Y) -and $sw.ElapsedMilliseconds -lt 400)
     $script:LastCursor = $c
+    Add-CursorTrail $c
 }
 function Mouse-Down([string]$Button = 'Left') { [MouseKit]::mouse_event($(switch ($Button) { 'Right' { 0x08 } 'Middle' { 0x20 } default { 0x02 } }), 0, 0, 0, [IntPtr]::Zero) }
 function Mouse-Up([string]$Button = 'Left') { [MouseKit]::mouse_event($(switch ($Button) { 'Right' { 0x10 } 'Middle' { 0x40 } default { 0x04 } }), 0, 0, 0, [IntPtr]::Zero) }
@@ -116,7 +116,7 @@ function Get-NativeNames([int64]$Main) { Get-TabNames $Main }
 function Get-NativeActive([int64]$Main) { Get-ActiveTabName $Main }
 function Test-RowCloseVisible([int64]$Main, [string]$Name) {
     $row = Get-Row $Main $Name
-    [bool]($row -and $row.FindFirst($XTS::Descendants, (New-Object Windows.Automation.PropertyCondition($XAE::NameProperty, 'Chiudi scheda'))))
+    [bool]($row -and $row.FindFirst($XTS::Descendants, (New-Object Windows.Automation.PropertyCondition($XAE::NameProperty, (Ui 'Close tab' 'Chiudi scheda')))))
 }
 function Get-FocusClass([int64]$Main) {
     $pid0 = 0; $thread = [MouseKit]::GetWindowThreadProcessId([IntPtr]$Main, [ref]$pid0)
@@ -145,6 +145,7 @@ $T = $XpxTestRoot
 $sepPid = 0
 $cursorStart = Get-Cursor
 try {
+    Use-BuildTray
     Enter-VtIsolation # le finestre dell'utente restano come sono per tutta la prova
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
     'A', 'B', 'C', 'D' | ForEach-Object { New-Item -ItemType Directory -Force (Join-Path $T $_) | Out-Null }
@@ -158,7 +159,7 @@ try {
     Set-XpxOption 'VerticalTabs' 'Enabled' '1'
     Set-XpxOption 'NavBar' 'Enabled' '0' # la barra delle cartelle ha la sua prova (Test-NavBar): qui senza
     Start-Tray
-    Wait-Until { (Get-XpxLog 3) -match 'Modalità prova' } 6000 | Out-Null
+    Wait-Until { Test-DevTray } 6000 | Out-Null
 
     Start-Process explorer.exe -ArgumentList "/separate,`"$(Join-Path $T 'A')`""
     Wait-Until { @(Get-TestWindows).Count -ge 1 } 8000 | Out-Null
@@ -172,7 +173,7 @@ try {
     Add-TestTab $w (Join-Path $T 'D')
     $scale = [MouseKit]::GetDpiForWindow([IntPtr]$w) / 96.0
     if (-not (Wait-Until { @(Get-PanelNames $w).Count -eq 4 } 15000)) { throw "pannello non pronto: [$((Get-PanelNames $w) -join ',')]" }
-    [void][MouseKit]::SetForegroundWindow([IntPtr]$w)
+    Set-TestForeground $w
     Start-Sleep -Milliseconds 600
     "pannello: [$((Get-PanelNames $w) -join ',')], attiva $(Get-NativeActive $w); scala $scale"
 
@@ -236,13 +237,13 @@ try {
     $c = Get-RowCenter $w 'C'
     Click-At $c.X $c.Y 'Right'
     Start-Sleep -Milliseconds 700
-    $sub = & $findIn (& $newPopups) 'Colore scheda'
+    $sub = & $findIn (& $newPopups) (Ui 'Tab color' 'Colore scheda')
     Check 'clic destro: c''è "Colore scheda" in fondo al menu' ([bool]$sub)
     if ($sub) {
         $sb = $sub.Current.BoundingRectangle
         Move-To ([int]($sb.X + $sb.Width / 2)) ([int]($sb.Y + $sb.Height / 2)) 12
         Start-Sleep -Milliseconds 900
-        $red = & $findIn (& $newPopups) 'Rosso'
+        $red = & $findIn (& $newPopups) (Ui 'Red' 'Rosso')
         Check '  passandoci sopra si apre il sottomenu dei colori' ([bool]$red)
         if ($red) {
             $rb = $red.Current.BoundingRectangle
@@ -252,7 +253,7 @@ try {
             Move-To $rx $ry 12
             Start-Sleep -Milliseconds 200
             Mouse-Down; Start-Sleep -Milliseconds 60; Mouse-Up
-            Check '  "Rosso": la riga C è rossa' (Wait-Until { (Get-Row $w 'C').Current.ItemStatus -eq 'Colore: Rosso' } 3000) "stato: '$((Get-Row $w 'C').Current.ItemStatus)'"
+            Check '  "Rosso": la riga C è rossa' (Wait-Until { (Get-Row $w 'C').Current.ItemStatus -eq (Ui 'Color: Red' 'Colore: Rosso') } 3000) "stato: '$((Get-Row $w 'C').Current.ItemStatus)'"
         }
         else { Press-Key 0x1B; Press-Key 0x1B }
     }
@@ -271,7 +272,7 @@ try {
     Check '  doppio clic: di nuovo 240' (Wait-Until { (Get-Ini 'VerticalTabs' 'Width') -eq '240' } 3000) "Width=$(Get-Ini 'VerticalTabs' 'Width')"
 
     # 7) Comprimi/espandi con il pulsante
-    $toggle = (Get-PanelRoot $w).FindFirst($XTS::Descendants, (New-Object Windows.Automation.PropertyCondition($XAE::NameProperty, 'Comprimi schede')))
+    $toggle = (Get-PanelRoot $w).FindFirst($XTS::Descendants, (New-Object Windows.Automation.PropertyCondition($XAE::NameProperty, (Ui 'Collapse tabs' 'Comprimi schede'))))
     $tb = $toggle.Current.BoundingRectangle
     Click-At ([int]($tb.X + $tb.Width / 2)) ([int]($tb.Y + $tb.Height / 2))
     Check 'clic su "Comprimi schede": colonna stretta' (Wait-Until { ((Get-Rect (Get-PanelIsland $w)).Right - (Get-Rect (Get-PanelIsland $w)).Left) -lt 100 } 3000)
@@ -325,7 +326,7 @@ try {
             if ([MouseKit]::GetMenuString($hmenu, [uint32]$i, $sb, 128, 0x400) -gt 0) { $sysItems += (($sb.ToString() -replace '&', '') -replace "`t.*$", '') }
         }
     }
-    Check 'clic destro sulla fascia: il menu di sistema della finestra' ($sysMenu -and ($sysItems -join '|') -match 'Chiudi') "voci: $($sysItems -join ' | ')"
+    Check 'clic destro sulla fascia: il menu di sistema della finestra' ($sysMenu -and ($sysItems -join '|') -match (Ui 'Close' 'Chiudi')) "voci: $($sysItems -join ' | ')"
     if ($sysMenu) {
         Press-Key 0x1B
         Check '  Esc lo chiude, la finestra resta com''era' ((Wait-Until { -not [XpxKit]::IsWindowVisible([IntPtr]$sysMenu) } 2000) -and (Get-Placement $w).showCmd -eq 1)
@@ -361,7 +362,7 @@ finally {
     Remove-Item -LiteralPath $XpxDevFilter -ErrorAction SilentlyContinue
     [IO.File]::WriteAllBytes($settingsFile, $settingsBefore)
     Exit-VtIsolation
-    Stop-Tray; Start-Tray
+    Stop-Tray; Start-UserTray
     $script:LastCursor = $null
     Move-To $cursorStart.X $cursorStart.Y 9999 # il cursore torna dov'era
     "processi explorer: " + ((Get-Process explorer | ForEach-Object { "$($_.Id)" }) -join ', ') + " (barra: $shellPid); finestre dell'utente invariate: " + ((Get-UserWindowCount) -eq $userWindows)

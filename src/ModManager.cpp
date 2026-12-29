@@ -20,6 +20,15 @@ namespace xpx
         // Una finestra appena comparsa si sta ancora costruendo: la mod (il cui aggancio XAML passa dal
         // thread della finestra) entra solo dopo questo tempo.
         constexpr ULONGLONG kSettleMs = 1500;
+        // Quanto si aspetta che esca la mod di un'altra versione. Se è al lavoro in qualche finestra vede subito il segnale e di solito
+        // esce in meno di un secondo (con un suo menu aperto aspetta): se dopo kReplaceMs è ancora lì non può proprio, come capitava
+        // fino alla 1.7.0 (vedi Glass.cpp), e intanto le finestre sono senza schede verticali. Se invece non ha trovato come
+        // agganciarsi (Windows cambiato), fino alla 1.7.0 guarda una volta al minuto.
+        constexpr ULONGLONG kReplaceMs = 30'000;
+        constexpr ULONGLONG kReplaceIdleMs = 75'000;
+        constexpr ULONGLONG kSignalAgainMs = 3'000;
+        // Letture di fila senza trovarla: una sola può sbagliare (mentre un processo carica moduli l'elenco a volte non si legge).
+        constexpr int kReadingsWithout = 3;
 
         // Finestra velata dal ripristino della sessione (WS_EX_LAYERED con opacità zero, vedi Veil.h): le
         // sue schede si stanno ricostruendo.
@@ -43,6 +52,50 @@ namespace xpx
             directory.resize(directory.find_last_of(L'\\'));
             return directory + L"\\" + kModDllName;
         }
+
+        std::wstring TrayExitedPath()
+        {
+            return DataDirectory() + L"\\" + kTrayExitedFile;
+        }
+
+        // La mod porta sia le schede verticali sia la barra delle cartelle; sospesa, niente.
+        bool IsModWanted(Settings const& settings)
+        {
+            return (settings.verticalTabs || settings.navBar) && !settings.verticalTabsSuspended;
+        }
+
+        // La mod è al lavoro in almeno una finestra? (la finestra nascosta del suo thread delle cartelle nasce con la prima)
+        bool IsModWorking()
+        {
+            return FindWindowExW(HWND_MESSAGE, nullptr, L"VTabsExplorer.NavItems", nullptr) != nullptr;
+        }
+
+        // Fra le mod caricate adesso in Esplora file ce n'è una che non è quella di questa tray? (dll: la copia di quest'ultima,
+        // preparata la prima volta che serve)
+        bool IsOtherModLoaded(std::wstring& dll)
+        {
+            const std::vector<std::wstring> loaded = LoadedMods();
+            if (!loaded.empty() && dll.empty())
+            {
+                dll = PrepareModDll(ModSourcePath());
+            }
+            return !dll.empty() && std::any_of(loaded.begin(), loaded.end(), [&dll](std::wstring const& path) { return !EqualsIgnoreCase(path, dll); });
+        }
+    }
+
+    bool SignalModsOff()
+    {
+        const HANDLE file =
+            CreateFileW(TrayExitedPath().c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE)
+        {
+            return false;
+        }
+        static const char kText[] = "VTabsExplorer closed with Exit: the mod is off until the tray starts again.\r\n";
+        DWORD written = 0;
+        WriteFile(file, kText, sizeof(kText) - 1, &written, nullptr);
+        CloseHandle(file);
+        return true;
     }
 
     ModManager::~ModManager()
@@ -90,8 +143,72 @@ namespace xpx
         }
     }
 
+    // All'avvio della tray. Dopo "Esci" la mod che è ancora nelle finestre si riaccende (vede sparire il file); quella di un'altra
+    // versione invece deve finire di uscire: se si riaccendesse, resterebbe lei fino al riavvio di Esplora file.
+    void ModManager::TurnModsOn()
+    {
+        std::wstring dll;
+        const ULONGLONG start = GetTickCount64();
+        ULONGLONG signaled = 0;
+        bool working = false;
+        for (int without = 0; without < kReadingsWithout;)
+        {
+            if (!IsOtherModLoaded(dll))
+            {
+                ++without;
+            }
+            else
+            {
+                without = 0;
+                const ULONGLONG now = GetTickCount64();
+                working = working || IsModWorking();
+                if (now - start > (working ? kReplaceMs : kReplaceIdleMs))
+                {
+                    Log(L"La mod dell'altra versione non è uscita: resta fino al riavvio di Esplora file.");
+                    if (m_notify && IsModWanted(Settings::Load()))
+                    {
+                        m_notify(Tr(L"The open File Explorer windows still have the vertical tabs of the previous version. To get the new "
+                                    L"ones, restart the PC (or File Explorer).",
+                                    L"Nelle finestre aperte di Esplora file ci sono ancora le schede verticali della versione precedente. Per "
+                                    L"avere quelle nuove riavvia il PC (o Esplora file)."));
+                    }
+                    break;
+                }
+                if (!signaled)
+                {
+                    Log(L"Nelle finestre di Esplora file c'è la mod di un'altra versione: la si toglie, poi entra questa.");
+                }
+                if (!signaled || now - signaled > kSignalAgainMs)
+                {
+                    SignalModsOff(); // (si ripete: fino alla 1.7.0 la mod non lo vedeva se in quel momento aspettava la prima finestra)
+                    signaled = now;
+                }
+            }
+            if (WaitForSingleObject(m_stop, 150) != WAIT_TIMEOUT)
+            {
+                return;
+            }
+        }
+        const std::wstring exited = TrayExitedPath();
+        if (GetFileAttributesW(exited.c_str()) == INVALID_FILE_ATTRIBUTES)
+        {
+            return;
+        }
+        while (!DeleteFileW(exited.c_str()) && GetFileAttributesW(exited.c_str()) != INVALID_FILE_ATTRIBUTES)
+        {
+            // Lo tiene aperto un altro programma, e finché c'è la mod che entra si toglie da sé: si riprova.
+            if (WaitForSingleObject(m_stop, 150) != WAIT_TIMEOUT)
+            {
+                return;
+            }
+        }
+        Log(L"La mod si riaccende nelle finestre di Esplora file aperte.");
+    }
+
     void ModManager::Run()
     {
+        ScanWindows(GetTickCount64()); // per le finestre già aperte l'attesa di kSettleMs parte da qui
+        TurnModsOn();
         for (;;)
         {
             std::vector<HANDLE> handles{ m_stop, m_wake };
@@ -196,8 +313,7 @@ namespace xpx
     void ModManager::Tick()
     {
         const Settings settings = Settings::Load();
-        // La mod porta sia le schede verticali sia la barra delle cartelle; sospesa, niente iniezioni.
-        const bool wanted = (settings.verticalTabs || settings.navBar) && !settings.verticalTabsSuspended;
+        const bool wanted = IsModWanted(settings); // (se no, niente iniezioni)
         const DWORD shell = ShellProcessId();
         const ULONGLONG now = GetTickCount64();
         const std::vector<ProcessWindows> processes = ScanWindows(now);

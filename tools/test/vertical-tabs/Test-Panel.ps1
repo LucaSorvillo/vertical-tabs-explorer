@@ -127,6 +127,7 @@ $T = $XpxTestRoot
 $modLog = Join-Path $XpxData 'logs\mod.log'
 $sepPid = 0
 try {
+    Use-BuildTray
     Enter-VtIsolation # le finestre dell'utente restano come sono per tutta la prova
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
     'A', 'B', 'C' | ForEach-Object { New-Item -ItemType Directory -Force (Join-Path $T $_) | Out-Null }
@@ -140,7 +141,7 @@ try {
     Set-XpxOption 'VerticalTabs' 'Width' '240'
     Set-XpxOption 'VerticalTabs' 'Collapsed' '0'
     Start-Tray
-    Wait-Until { (Get-XpxLog 3) -match 'Modalità prova' } 6000 | Out-Null
+    Wait-Until { Test-DevTray } 6000 | Out-Null
 
     # Il log della mod si legge da qui: la tray può iniettarla da sé nel processo di prova appena la sua
     # finestra è ferma, anche prima di --inject-pid.
@@ -175,17 +176,17 @@ try {
     if (-not $NoShots) { Save-MaskedShot $w (Join-Path $shot 'vt2-espanso.png') }
 
     # Comprimi / espandi
-    Invoke-PanelButton $w 'Comprimi schede'
+    Invoke-PanelButton $w (Ui 'Collapse tabs' 'Comprimi schede')
     Check 'comprimi: colonna stretta' (Wait-Until { Test-AllContentAt $w $compact } 3000) (Format-Rects $w)
     Check '  stato salvato' (Wait-Until { (Get-Ini 'VerticalTabs' 'Collapsed') -eq '1' } 2000)
     Check '  righe ancora tutte' (@(Get-PanelNames $w).Count -eq 3) "pannello [$((Get-PanelNames $w) -join ',')]"
     if (-not $NoShots) { Start-Sleep -Milliseconds 300; Save-MaskedShot $w (Join-Path $shot 'vt2-compatto.png') }
-    Invoke-PanelButton $w 'Espandi schede'
+    Invoke-PanelButton $w (Ui 'Expand tabs' 'Espandi schede')
     Check 'espandi: colonna larga' (Wait-Until { Test-AllContentAt $w $expanded } 3000) (Format-Rects $w)
     Check '  stato salvato' (Wait-Until { (Get-Ini 'VerticalTabs' 'Collapsed') -eq '0' } 2000)
 
     # Ricerca nelle schede tolta (2026-11-05): né lente né casella, anche da compresso e di nuovo espanso
-    $panelSearch = (Get-PanelRoot $w).FindFirst($XTS::Descendants, (New-Object Windows.Automation.PropertyCondition($XAE::NameProperty, 'Cerca nelle schede')))
+    $panelSearch = (Get-PanelRoot $w).FindFirst($XTS::Descendants, (New-Object Windows.Automation.PropertyCondition($XAE::NameProperty, (Ui 'Search tabs' 'Cerca nelle schede'))))
     Check 'niente ricerca nel pannello' (-not $panelSearch)
 
     # Riordino (lo stesso spostamento del trascinamento, senza mouse)
@@ -221,13 +222,14 @@ try {
         $first = $items[0].Current.BoundingRectangle
         Check '  sotto il punto del clic, nella colonna' ([Math]::Abs($first.X - $clickX) -le 40 -and $first.Y -ge $clickY - 10 -and $first.Y -le $clickY + 60) "clic $clickX,$clickY prima voce $([int]$first.X),$([int]$first.Y)"
     }
-    $closeItem = $items | Where-Object { $_.Current.Name -match '^Chiudi scheda' } | Select-Object -First 1
+    $closeItem = $items | Where-Object { $_.Current.Name -match (Ui '^Close tab$' '^Chiudi scheda$') } | Select-Object -First 1
     if ($closeItem) {
         $closeItem.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         Check '  "Chiudi scheda" chiude proprio C' (Wait-Until { ((Get-NativeNames $w) -join ',') -eq 'B,A' } 3000) "native [$((Get-NativeNames $w) -join ',')]"
         Check '  e la riga sparisce' (Wait-Until { ((Get-PanelNames $w) -join ',') -eq 'B,A' } 2000) "pannello [$((Get-PanelNames $w) -join ',')]"
     }
-    elseif ($popups) {
+    else {
+        Check '  "Chiudi scheda" trovata nel menu' $false
         foreach ($p in $popups) { [void][XpxKit]::PostMessage($p, 0x0100, [IntPtr]0x1B, [IntPtr]::Zero) } # Esc
     }
 
@@ -255,6 +257,6 @@ finally {
     Remove-Item -LiteralPath $XpxDevFilter, (Join-Path $XpxData 'mod-command.txt') -ErrorAction SilentlyContinue
     [IO.File]::WriteAllBytes($settingsFile, $settingsBefore)
     Exit-VtIsolation
-    Stop-Tray; Start-Tray
+    Stop-Tray; Start-UserTray
     "processi explorer: " + ((Get-Process explorer | ForEach-Object { "$($_.Id)" }) -join ', ') + " (barra: $shellPid); finestre dell'utente invariate: " + ((Get-UserWindowCount) -eq $userWindows)
 }

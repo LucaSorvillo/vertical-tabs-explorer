@@ -184,6 +184,28 @@ Un clic riporta all'inizio senza togliere il fuoco a Esplora file.
 > cartelle, l'app carica un modulo dentro Esplora file: qualche antivirus potrebbe segnalarlo. Il codice
 > sorgente è tutto qui, e puoi compilarlo da te.
 
+## Aggiornamenti
+
+![La finestra che propone una versione nuova](docs/assets/explorer-update.png)
+
+Quando parte, l'app controlla se c'è una versione nuova. Se c'è, una finestra dice le novità e chiede:
+
+- **Aggiorna ora** scarica la versione nuova (circa 2,5 MB) e la installa. L'app riparte da sola, e una notifica
+  conferma la versione. Le finestre di Esplora file restano aperte: le schede verticali e la barra delle cartelle spariscono
+  per qualche secondo, poi tornano.
+- **Più tardi** (o la X) chiude la finestra. L'app lo richiede al prossimo avvio. Fino ad allora la prima voce del menu
+  della tray è **Aggiorna alla versione …**.
+
+La finestra non toglie la tastiera a quello che stai facendo, e aspetta se c'è un programma a schermo intero. Se non
+vuoi il controllo, spegni **Controlla gli aggiornamenti all'avvio** nel menu della tray.
+
+Un aggiornamento parte solo se è quello pubblicato: ogni release ha una descrizione firmata del suo installer, e l'app
+controlla quella firma e l'impronta SHA-256 del file prima di avviarlo.
+
+Le versioni fino alla 1.7.0 non hanno il controllo. Si aggiornano a mano, un'ultima volta: basta avviare l'installer
+dell'[ultima release](https://github.com/LucaSorvillo/vertical-tabs-explorer/releases/latest). Se poi un avviso dice che
+nelle finestre aperte ci sono ancora le schede verticali di prima, riavvia una volta il PC (o Esplora file).
+
 ## Uso
 
 Tutto è nel menu della tray (clic destro sull'icona):
@@ -192,6 +214,7 @@ Tutto è nel menu della tray (clic destro sull'icona):
 
 | Voce del menu | Predefinito |
 | --- | --- |
+| Aggiorna alla versione … | (quando ce n'è una nuova) |
 | Riapri le cartelle all'apertura di Esplora file | attiva |
 | Riapri ora l'ultima sessione | (quando non ci sono finestre aperte) |
 | Finestre chiuse di recente | (quando ce ne sono) |
@@ -202,6 +225,7 @@ Tutto è nel menu della tray (clic destro sull'icona):
 | Riquadro di spostamento in alto (barra delle cartelle) | scelta nell'installazione |
 | Apri i gruppi al passaggio del mouse, senza clic (barra delle cartelle) | spenta |
 | Avvia con Windows | scelta nell'installazione |
+| Controlla gli aggiornamenti all'avvio | attiva |
 | Apri cartella impostazioni e log | |
 | Esci | |
 
@@ -234,7 +258,10 @@ una scheda e "Torna su" non caricano nulla dentro Esplora file.
 
 ## Privacy
 
-- L'app funziona offline: niente rete, niente telemetria, nessun account.
+- L'app non manda niente che riguardi te, i tuoi file o le tue cartelle: niente telemetria, nessun account. Usa la rete solo
+  per gli aggiornamenti: quando parte chiede a GitHub qual è l'ultima versione, dicendogli solo il nome e la versione
+  dell'app, e scarica l'installer se scegli **Aggiorna ora**. GitHub vede l'indirizzo IP, come per ogni download. Il
+  controllo si spegne dal menu della tray, e allora l'app non fa nessun collegamento.
 - Non legge mai il contenuto dei file. Salva i percorsi delle cartelle, perché le servono per riaprire le
   finestre.
 - Tutto resta in `%LOCALAPPDATA%\VTabsExplorer`:
@@ -248,6 +275,7 @@ una scheda e "Torna su" non caricano nulla dentro Esplora file.
     segnalazione.
   - `runtime\`: una copia del modulo caricato in Esplora file, così l'app si può aggiornare anche con Esplora
     file aperto.
+  - `update\`: l'installer di una versione nuova, solo mentre si scarica e si installa.
   - `tray-exited.txt`: c'è solo mentre l'app è chiusa con **Esci**, perché le finestre aperte sappiano di tornare
     normali.
 
@@ -289,6 +317,8 @@ Le proiezioni C++/WinRT si generano dal runtime Windows App SDK che carica Esplo
 
 La prima compilazione scarica i metadati del pacchetto NuGet `Microsoft.Web.WebView2` (solo il suo `.winmd`),
 a cui fa riferimento `Microsoft.UI.Xaml.winmd`.
+
+Una copia compilata da te non controlla gli aggiornamenti, e nel suo menu l'opzione non c'è: lo fa solo quella installata.
 
 `tools\test\Run-Tests.ps1` e gli script in `tools\test\vertical-tabs` sono i test automatici. Mettono l'app in
 una modalità di prova che considera solo le finestre aperte dai test sulle loro cartelle di prova; i test delle

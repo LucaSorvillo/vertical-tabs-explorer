@@ -89,6 +89,14 @@ namespace xpx
             std::vector<std::pair<HWND, std::wstring>> signature; // schede e titoli quando è stato letto
             std::vector<HWND> order;                              // finestre delle schede nell'ordine visivo
             ULONGLONG tick = 0;
+            HANDLE version = nullptr;                             // kTabsVersionProp in quel momento (null senza la mod)
+            bool complete = false;                                // tutte le schede trovate nella barra
+        };
+        // Barra delle schede che a UI Automation non risponde (vedi TabItems): letture vuote di seguito, e quando riprovare.
+        struct Silence
+        {
+            size_t count = 0;
+            ULONGLONG retryAt = 0;
         };
         // Una scheda della barra delle schede secondo UI Automation.
         struct TabItem
@@ -131,6 +139,8 @@ namespace xpx
         Microsoft::WRL::ComPtr<IShellWindows> m_shellWindows;
         Microsoft::WRL::ComPtr<IUIAutomation> m_automation;
         std::unordered_map<HWND, CachedOrder> m_orderCache;
+        std::unordered_map<HWND, Silence> m_silent;
+        bool m_tabsInIsland = false; // in questa versione di Windows le schede stanno nell'isola dell'intestazione (viste lì)
         std::unordered_map<HWND, Tab> m_lastKnown; // ultima cartella nota di ogni scheda (mentre ne carica un'altra)
         std::unordered_map<HWND, size_t> m_lastPosition; // ultima posizione nota di ogni scheda (per quelle fuori vista)
     };

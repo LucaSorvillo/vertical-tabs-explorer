@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include <string>
+#include <vector>
 
 namespace xpx
 {
@@ -16,6 +17,8 @@ namespace xpx
     std::wstring PrepareModDll(std::wstring const& sourceDll);
     // true se la mod è già caricata nel processo.
     bool IsModLoaded(DWORD pid);
+    // Le mod caricate adesso negli explorer.exe della sessione, di qualunque versione: i percorsi delle DLL.
+    std::vector<std::wstring> LoadedMods();
     // Inietta la DLL; false con il motivo in error. allowShell: consentito anche il processo della barra
     // delle applicazioni (dove vivono le finestre di Esplora file con l'impostazione predefinita).
     bool InjectMod(DWORD pid, std::wstring const& dllPath, std::wstring& error, bool allowShell = false);
